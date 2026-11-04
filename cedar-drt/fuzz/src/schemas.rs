@@ -46,8 +46,8 @@ pub fn add_actions_to_entities(schema: &Schema, entities: Entities) -> arbitrary
 /// Panics if the schemas are not equivalent.
 pub fn schemas_are_equivalent(schema: &Schema, other: &Schema, how_related: &str) {
     if let Err(msg) = equivalence_check(
-        &schema.as_ref().to_json_schema().unwrap(),
-        &other.as_ref().to_json_schema().unwrap(),
+        &inline_generated_common_types(schema.as_ref().to_json_schema().unwrap()),
+        &inline_generated_common_types(other.as_ref().to_json_schema().unwrap()),
     ) {
         println!(
             "{}",
@@ -60,6 +60,95 @@ pub fn schemas_are_equivalent(schema: &Schema, other: &Schema, how_related: &str
         );
         panic!("{msg}");
     };
+}
+
+/// Expands the common types `to_json_schema` generates for shared records, so
+/// that schemas that share types differently compare equal. Expanding increases
+/// the size of the schema, so this is only for comparing generated schemas in
+/// testing, never in production.
+pub fn inline_generated_common_types(
+    mut frag: json_schema::Fragment<RawName>,
+) -> json_schema::Fragment<RawName> {
+    let defs: BTreeMap<String, json_schema::Type<RawName>> = frag
+        .0
+        .get_mut(&None)
+        .map(|ns| std::mem::take(&mut ns.common_types))
+        .unwrap_or_default()
+        .into_iter()
+        .map(|(name, def)| (name.as_ref().to_string(), def.ty))
+        .collect();
+    if defs.is_empty() {
+        return frag;
+    }
+    for ns in frag.0.values_mut() {
+        for ety in ns.entity_types.values_mut() {
+            if let EntityTypeKind::Standard(std) = &mut ety.kind {
+                std.shape.0 = inline_type(&std.shape.0, &defs);
+                std.tags = std.tags.as_ref().map(|ty| inline_type(ty, &defs));
+            }
+        }
+        for action in ns.actions.values_mut() {
+            if let Some(applies_to) = &mut action.applies_to {
+                applies_to.context.0 = inline_type(&applies_to.context.0, &defs);
+            }
+        }
+    }
+    frag
+}
+
+fn inline_type(
+    ty: &json_schema::Type<RawName>,
+    defs: &BTreeMap<String, json_schema::Type<RawName>>,
+) -> json_schema::Type<RawName> {
+    let lookup = |name: &RawName| {
+        if name.is_unqualified() {
+            defs.get(&name.to_string())
+        } else {
+            None
+        }
+    };
+    match ty {
+        json_schema::Type::CommonTypeRef { type_name, .. }
+        | json_schema::Type::Type {
+            ty: json_schema::TypeVariant::EntityOrCommon { type_name },
+            ..
+        } if lookup(type_name).is_some() => {
+            // Definitions only refer to earlier ones, so this terminates.
+            inline_type(lookup(type_name).unwrap(), defs)
+        }
+        json_schema::Type::Type {
+            ty: json_schema::TypeVariant::Set { element },
+            loc,
+        } => json_schema::Type::Type {
+            ty: json_schema::TypeVariant::Set {
+                element: Box::new(inline_type(element, defs)),
+            },
+            loc: loc.clone(),
+        },
+        json_schema::Type::Type {
+            ty: json_schema::TypeVariant::Record(record),
+            loc,
+        } => json_schema::Type::Type {
+            ty: json_schema::TypeVariant::Record(json_schema::RecordType {
+                attributes: record
+                    .attributes
+                    .iter()
+                    .map(|(name, attr)| {
+                        (
+                            name.clone(),
+                            json_schema::TypeOfAttribute {
+                                ty: inline_type(&attr.ty, defs),
+                                ..attr.clone()
+                            },
+                        )
+                    })
+                    .collect(),
+                additional_attributes: record.additional_attributes,
+            }),
+            loc: loc.clone(),
+        },
+        _ => ty.clone(),
+    }
 }
 
 /// Check if two schema fragments are equivalent, modulo empty apply specs.
