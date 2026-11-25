@@ -59,19 +59,93 @@ theorem partial_is_valid_rfl {f : α → Bool} {p : α → Prop} {o : Option α}
     simp only [partialIsValid, Option.map_some, Option.getD_some] at h₂
     exact .some x rfl (h₁ x h₂)
 
+/-- What the partial attribute state `s` claims about a concrete lookup result.-/
+inductive AttrStateConsistent : AttrState → Option Value → Prop where
+  | value {v : Value} :
+    AttrStateConsistent (.value v) (.some v)
+  | partialRecord {r : PartialRecord} {m : Data.Map Attr Value}
+    (hrwf : r.WellFormed) (hmwf : m.WellFormed)
+    (h : ∀ a, AttrStateConsistent (r.attr a) (m.find? a)) :
+    AttrStateConsistent (.partialRecord r) (.some (.record m))
+  | present {v : Value} :
+    AttrStateConsistent .present (.some v)
+  | absent :
+    AttrStateConsistent .absent .none
+  | unknown {o : Option Value} :
+    AttrStateConsistent .unknown o
+
+attribute [simp] AttrStateConsistent.value AttrStateConsistent.present AttrStateConsistent.absent
+  AttrStateConsistent.unknown
+
+def PartialRecordConsistent (r : PartialRecord) (m : Data.Map Attr Value) : Prop :=
+  ∀ a, AttrStateConsistent (r.attr a) (m.find? a)
+
+theorem AttrStateConsistent.value_inv {v : Value} {o : Option Value}
+  (h : AttrStateConsistent (.value v) o) : o = .some v
+:= by cases h; rfl
+
+theorem AttrStateConsistent.absent_inv {o : Option Value}
+  (h : AttrStateConsistent .absent o) : o = .none
+:= by cases h; rfl
+
+theorem AttrStateConsistent.partialRecord_inv {r : PartialRecord} {o : Option Value}
+  (h : AttrStateConsistent (.partialRecord r) o) :
+  ∃ m, o = .some (.record m) ∧ r.WellFormed ∧ m.WellFormed ∧ PartialRecordConsistent r m
+:= by cases h; simp_all [PartialRecordConsistent]
+
+theorem AttrStateConsistent.exists_inv {s : AttrState} {o : Option Value}
+  (hs : s.exists? = true) (h : AttrStateConsistent s o) : ∃ v, o = .some v
+:= by cases h <;> simp_all [AttrState.exists?]
+
 def RequestRefines (req : Request) (preq : PartialRequest) : Prop :=
   PartialIsValid (· = req.principal) preq.principal.asEntityUID ∧
   req.action = preq.action ∧
   PartialIsValid (· = req.resource) preq.resource.asEntityUID  ∧
-  PartialIsValid (· = req.context) preq.context ∧
+  PartialIsValid (λ r => AttrStateConsistent (.partialRecord r) (.some (.record req.context)))
+    preq.context ∧
   preq.principal.ty = req.principal.ty ∧
   preq.resource.ty = req.resource.ty
 
 def EntitiesRefine (es : Entities) (pes : PartialEntities) : Prop :=
    ∀ a e₂, pes.find? a = some e₂ → (∃ e₁, es.find? a = some e₁ ∧
-    PartialIsValid (· = e₁.attrs) e₂.attrs ∧
+    PartialIsValid (PartialRecordConsistent · e₁.attrs) e₂.attrs ∧
     PartialIsValid (· = e₁.ancestors) e₂.ancestors  ∧
-    PartialIsValid (· = e₁.tags) e₂.tags)
+    PartialIsValid (PartialRecordConsistent · e₁.tags) e₂.tags)
+
+/-- A check made on every entry of `r.toList.attach₂` holds of each entry `find?` returns. -/
+theorem attach₂_all_find? {α} [SizeOf α] {r : Data.Map Attr α} {k : Attr} {s : α}
+  {p : { x : Attr × α // sizeOf x.snd < 1 + sizeOf r.toList } → Bool}
+  (h : r.toList.attach₂.all p = true) (hf : r.find? k = .some s) :
+  p ⟨(k, s), List.sizeOf_snd_lt_sizeOf_list (Data.Map.find?_mem_toList hf)⟩ = true
+:= List.all_eq_true.mp h _ (List.mem_attach₂_iff.mpr (Data.Map.find?_mem_toList hf))
+
+mutual
+
+theorem partial_record_consistent_of_consistentWith {r : PartialRecord} {m : Data.Map Attr Value}
+  (h : r.consistentWith m = true) : PartialRecordConsistent r m
+:= by
+  intro a
+  cases hf : r.find? a with
+  | none => simp [PartialRecord.attr, hf]
+  | some s =>
+    have := Data.Map.sizeOf_lt_of_find? hf
+    rw [PartialRecord.consistentWith] at h
+    simp only [PartialRecord.attr, hf, Option.getD_some]
+    exact attr_state_consistent_of_consistentWith (attach₂_all_find? h hf)
+termination_by sizeOf r
+
+theorem attr_state_consistent_of_consistentWith {s : AttrState} {o : Option Value}
+  (h : s.consistentWith o = true) : AttrStateConsistent s o
+:= by
+  rw [AttrState.consistentWith.eq_def] at h
+  split at h <;> simp only [Bool.and_eq_true, beq_iff_eq, Bool.false_eq_true] at h
+  case h_2 =>
+    exact .partialRecord (Data.Map.wellFormed_correct.mp h.1.1)
+      (Data.Map.wellFormed_correct.mp h.1.2) (partial_record_consistent_of_consistentWith h.2)
+  all_goals simp_all
+termination_by sizeOf s
+
+end
 
 /-- Concrete request `req` and entities `es` refine their partial counterparts
 `peq` and `pes`.
@@ -105,9 +179,9 @@ theorem entitiesIsConsistent_implies_refines {es : Entities} {pes : PartialEntit
   exists data₁
   and_intros
   · exact heq
-  · exact partial_is_valid_rfl decide_eq_implies_eq h₂₁
+  · exact partial_is_valid_rfl (λ _ => partial_record_consistent_of_consistentWith) h₂₁
   · exact partial_is_valid_rfl decide_eq_implies_eq h₂₂
-  · exact partial_is_valid_rfl decide_eq_implies_eq h₂₃
+  · exact partial_is_valid_rfl (λ _ => partial_record_consistent_of_consistentWith) h₂₃
 
 theorem requestIsConsistent_implies_refines {req : Request} {preq : PartialRequest} :
   requestIsConsistent req preq →
@@ -120,7 +194,7 @@ theorem requestIsConsistent_implies_refines {req : Request} {preq : PartialReque
   · exact partial_is_valid_rfl decide_eq_implies_eq h₁₁
   · exact h₁₂
   · exact partial_is_valid_rfl decide_eq_implies_eq h₁₃
-  · exact partial_is_valid_rfl decide_eq_implies_eq h₁₄
+  · exact partial_is_valid_rfl (λ _ h => attr_state_consistent_of_consistentWith h) h₁₄
   · exact h_pty
   · exact h_rty
 

@@ -246,6 +246,10 @@ pub mod tpe {
         Entities, EntityUid, PartialEntities, PartialEntityUid, PartialRequest, PolicySet, Request,
         RestrictedExpression, Schema, proto::models as cedar_proto,
     };
+    use cedar_policy_core::ast::Expr;
+    use cedar_policy_core::tpe::value::{
+        AttrState as CoreAttrState, PartialRecord as CorePartialRecord,
+    };
     use smol_str::SmolStr;
     use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -420,51 +424,45 @@ pub mod tpe {
         }
     }
 
-    /// The values of `rec`, if it is fully known.
-    ///
-    /// The Lean model only represents records that are either fully known or fully unknown, so any
-    /// partially known record is sent as unknown.
-    fn known_values(
-        rec: &cedar_policy_core::tpe::value::PartialRecord,
-    ) -> Option<BTreeMap<SmolStr, cedar_policy_core::ast::Value>> {
-        use cedar_policy_core::tpe::value::AttrState;
-        if !rec.is_closed() {
-            return None;
-        }
-        let mut values = BTreeMap::new();
-        for (k, state) in rec.attrs() {
-            match state {
-                AttrState::Value(v) => {
-                    values.insert(k.clone(), v.clone());
-                }
-                AttrState::PartialRecord(r) => {
-                    values.insert(
-                        k.clone(),
-                        cedar_policy_core::ast::Value::record(known_values(r)?, None),
-                    );
-                }
-                AttrState::Absent => {}
-                AttrState::Present | AttrState::Unknown => return None,
+    impl proto::AttrState {
+        fn value(expr: &Expr) -> Self {
+            Self {
+                value: Some(cedar_proto::Expr::from(expr)),
+                ..Default::default()
             }
         }
-        Some(values)
+
+        fn from_inner(state: &CoreAttrState) -> Self {
+            use proto::attr_state::Kind;
+            let mut out = Self::default();
+            match state {
+                CoreAttrState::Value(value) => return Self::value(&Expr::from(value.clone())),
+                CoreAttrState::PartialRecord(record) => {
+                    out.set_kind(Kind::PartialRecord);
+                    (out.field_names, out.fields) = record
+                        .attrs()
+                        .map(|(key, state)| (key.to_string(), Self::from_inner(state)))
+                        .unzip();
+                }
+                CoreAttrState::Present => out.set_kind(Kind::Present),
+                CoreAttrState::Absent => out.set_kind(Kind::Absent),
+                CoreAttrState::Unknown => out.set_kind(Kind::Unknown),
+            }
+            out
+        }
+    }
+
+    fn partial_record_to_proto(record: &CorePartialRecord) -> HashMap<String, proto::AttrState> {
+        record
+            .attrs()
+            .map(|(key, state)| (key.to_string(), proto::AttrState::from_inner(state)))
+            .collect()
     }
 
     impl proto::PartialRequest {
         fn from_inner(req: &cedar_policy_core::tpe::request::PartialRequest) -> Self {
-            use cedar_policy_core::ast::Expr;
-            let (context, has_context) = match known_values(req.context()) {
-                Some(ctx) => (
-                    ctx.iter()
-                        .map(|(k, v)| {
-                            (
-                                k.to_string(),
-                                cedar_policy::proto::models::Expr::from(&Expr::from(v.clone())),
-                            )
-                        })
-                        .collect(),
-                    true,
-                ),
+            let (context, has_context) = match req.context() {
+                Some(c) => (partial_record_to_proto(c), true),
                 None => (Default::default(), false),
             };
             Self {
@@ -490,19 +488,8 @@ pub mod tpe {
 
     impl proto::PartialEntity {
         fn from_inner(entity: &cedar_policy_core::tpe::entities::PartialEntity) -> Self {
-            use cedar_policy_core::ast::Expr;
-            let (attrs, has_attrs) = match known_values(entity.attrs()) {
-                Some(a) => (
-                    a.iter()
-                        .map(|(k, v)| {
-                            (
-                                k.to_string(),
-                                cedar_policy::proto::models::Expr::from(&Expr::from(v.clone())),
-                            )
-                        })
-                        .collect(),
-                    true,
-                ),
+            let (attrs, has_attrs) = match entity.attrs() {
+                Some(a) => (partial_record_to_proto(a), true),
                 None => (Default::default(), false),
             };
             let (ancestors, has_ancestors) = match entity.ancestors() {
@@ -514,18 +501,8 @@ pub mod tpe {
                 ),
                 None => (Default::default(), false),
             };
-            let (tags, has_tags) = match known_values(entity.tags()) {
-                Some(t) => (
-                    t.iter()
-                        .map(|(k, v)| {
-                            (
-                                k.to_string(),
-                                cedar_policy::proto::models::Expr::from(&Expr::from(v.clone())),
-                            )
-                        })
-                        .collect(),
-                    true,
-                ),
+            let (tags, has_tags) = match entity.tags() {
+                Some(t) => (partial_record_to_proto(t), true),
                 None => (Default::default(), false),
             };
             Self {
@@ -563,12 +540,12 @@ pub mod tpe {
 
     fn to_proto_exprs(
         m: &Option<BTreeMap<SmolStr, RestrictedExpression>>,
-    ) -> HashMap<String, cedar_proto::Expr> {
+    ) -> HashMap<String, proto::AttrState> {
         m.iter()
             .flatten()
             .map(|(k, v)| {
                 let e = cedar_policy_core::ast::Expr::from(v.as_ref().clone());
-                (k.to_string(), cedar_proto::Expr::from(&e))
+                (k.to_string(), proto::AttrState::value(&e))
             })
             .collect()
     }

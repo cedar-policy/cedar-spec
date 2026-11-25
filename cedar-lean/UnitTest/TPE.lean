@@ -208,7 +208,7 @@ def req : PartialRequest :=
      ⟨UserType, "Alice"⟩,
      ⟨ActionType, "View"⟩,
      ⟨DocumentType, default⟩,
-     .some $ Map.make [("hasMFA", true)]
+     .some $ Map.make [("hasMFA", .value true)]
   ⟩
 
 def es : PartialEntities :=
@@ -355,7 +355,7 @@ def req : PartialRequest :=
 def es : PartialEntities :=
   Map.make [
      (⟨ActionType, "PickUp"⟩, ⟨.some default, .some default, .some default⟩),
-     (⟨UserType, "Alice"⟩, ⟨.some $ Map.make [("address", .record $ Map.make [("street", "Sesame Street")])], .some default, default⟩)
+     (⟨UserType, "Alice"⟩, ⟨.some $ Map.make [("address", .value (.record $ Map.make [("street", "Sesame Street")]))], .some default, default⟩)
   ]
 
 def tests :=
@@ -684,19 +684,19 @@ def es : PartialEntities :=
   Map.make [
     (⟨ActionType, "Do"⟩, ⟨.some default, .some default, .some default⟩),
     (⟨UserType, "alice"⟩, ⟨.some (Map.make [
-      ("profile", .record (Map.make [("address", .record (Map.make [("city", .prim (.string "Seattle"))]))])),
-      ("manager", .prim (.entityUID ⟨RootType, "r1"⟩))
+      ("profile", .value (.record (Map.make [("address", .record (Map.make [("city", .prim (.string "Seattle"))]))]))),
+      ("manager", .value (.prim (.entityUID ⟨RootType, "r1"⟩)))
     ]), .some default, default⟩),
     (⟨RootType, "r1"⟩, ⟨.some (Map.make [
-      ("child", .prim (.entityUID ⟨MiddleType, "m1"⟩)),
-      ("data", .record (Map.make [("inner", .prim (.entityUID ⟨MiddleType, "m2"⟩))]))
+      ("child", .value (.prim (.entityUID ⟨MiddleType, "m1"⟩))),
+      ("data", .value (.record (Map.make [("inner", .prim (.entityUID ⟨MiddleType, "m2"⟩))])))
     ]), .some default, default⟩),
     (⟨MiddleType, "m1"⟩, ⟨.some (Map.make [
-      ("info", .record (Map.make [("tag", .prim (.string "hello"))])),
-      ("next", .prim (.entityUID ⟨LeafType, "l1"⟩))
+      ("info", .value (.record (Map.make [("tag", .prim (.string "hello"))]))),
+      ("next", .value (.prim (.entityUID ⟨LeafType, "l1"⟩)))
     ]), .some default, default⟩),
     (⟨LeafType, "l1"⟩, ⟨.some (Map.make [
-      ("value", .prim (.string "world"))
+      ("value", .value (.prim (.string "world")))
     ]), .some default, default⟩)
   ]
 
@@ -706,9 +706,9 @@ def req : PartialRequest :=
     ⟨ActionType, "Do"⟩,
     ⟨DocumentType, default⟩,
     .some $ Map.make [
-      ("ref", .prim (.entityUID ⟨RootType, "r1"⟩)),
-      ("nested", .record (Map.make [("deep", .record (Map.make [("leaf", .prim (.string "yes"))]))])),
-      ("wrap", .record (Map.make [("box", .record (Map.make [("target", .prim (.entityUID ⟨MiddleType, "m1"⟩))]))]))
+      ("ref", .value (.prim (.entityUID ⟨RootType, "r1"⟩))),
+      ("nested", .value (.record (Map.make [("deep", .record (Map.make [("leaf", .prim (.string "yes"))]))]))),
+      ("wrap", .value (.record (Map.make [("box", .record (Map.make [("target", .prim (.entityUID ⟨MiddleType, "m1"⟩))]))])))
     ]
   ⟩
 
@@ -917,8 +917,174 @@ def tests :=
 
 end UnitTest.TPE.SchemaInformed
 
+namespace UnitTest.TPE.AttrStates
+open Cedar.TPE
+open Cedar.Spec
+open Cedar.Validation
+open Cedar.Data
+
+/-! `E` has a required `req`, an optional `opt`, and a required record `rec` with a required `inner`. -/
+
+def E : EntityType := ⟨"E", []⟩
+
+def RecType : RecordType := Map.make [("inner", .required .string)]
+
+def schema : Schema :=
+  ⟨Map.make [
+    (ActionType, .standard ⟨default, default, default⟩),
+    (E, .standard ⟨default,
+       Map.make [
+         ("req", .required .string),
+         ("opt", .optional .string),
+         ("rec", .required (.record RecType))
+       ],
+       .some .string⟩)
+  ],
+  Map.make [
+    (⟨ActionType, "a"⟩, ⟨Set.singleton E, Set.singleton E, default, default⟩)
+  ]⟩
+
+def req : PartialRequest :=
+  ⟨⟨E, .some "p"⟩, ⟨ActionType, "a"⟩, ⟨E, default⟩, default⟩
+
+/-- `req` unstated, `opt` absent, `rec` partly known, tag `t` present. -/
+def es : PartialEntities :=
+  Map.make [
+    (⟨ActionType, "a"⟩, ⟨.some default, .some default, .some default⟩),
+    (⟨E, "p"⟩, ⟨
+      .some (Map.make [
+        ("opt", .absent),
+        ("rec", .partialRecord (Map.make [("inner", .present)]))
+      ]),
+      .some default,
+      .some (Map.make [("t", .present)])⟩)
+  ]
+
+/-- `rec` is a partial record whose attributes are all known. -/
+def esDetermined : PartialEntities :=
+  Map.make [
+    (⟨ActionType, "a"⟩, ⟨.some default, .some default, .some default⟩),
+    (⟨E, "p"⟩, ⟨
+      .some (Map.make [
+        ("opt", .absent),
+        ("rec", .partialRecord (Map.make [("inner", .value (.prim (.string "v")))]))
+      ]),
+      .some default,
+      .some default⟩)
+  ]
+
+/-- `E::"p"` with unknown attributes. -/
+def esUnknownAttrs : PartialEntities :=
+  Map.make [
+    (⟨ActionType, "a"⟩, ⟨.some default, .some default, .some default⟩),
+    (⟨E, "p"⟩, ⟨.none, .some default, .some default⟩)
+  ]
+
+/-- The action entity isn't loaded. -/
+def esNoAction : PartialEntities :=
+  Map.make [(⟨E, "p"⟩, ⟨.none, .some default, .some default⟩)]
+
+def mkPolicy (x : Expr) : Policy :=
+  ⟨"0", .permit, .principalScope .any, .actionScope .any, .resourceScope .any, [⟨.when, x⟩]⟩
+
+def boolLit (b : Bool) : Residual := .val (.prim (.bool b)) (.bool .anyBool)
+
+def principalE : Residual := .val (.prim (.entityUID ⟨E, "p"⟩)) (.entity E)
+
+def tests :=
+  suite "TPE attribute states: value/partialRecord/present/absent/unknown"
+  [
+    -- an unstated required attribute is present
+    testResult (mkPolicy (.hasAttr (.var .principal) "req")) schema req es (boolLit true),
+    testResult (mkPolicy (.hasAttr (.var .principal) "opt")) schema req es (boolLit false),
+    -- a partial record determines its declared attributes
+    testResult (mkPolicy (.hasAttr (.getAttr (.var .principal) "rec") "inner")) schema req es
+      (boolLit true),
+    testResult (mkPolicy (.binaryApp .hasTag (.var .principal) (.lit (.string "t")))) schema req es
+      (boolLit true),
+    -- tags are never inferred
+    testResult (mkPolicy (.binaryApp .hasTag (.var .principal) (.lit (.string "u")))) schema req es
+      (.binaryApp .hasTag principalE (.val (.prim (.string "u")) .string) (.bool .anyBool)),
+    -- a fully known partial record folds to a value
+    testResult (mkPolicy (.binaryApp .eq
+        (.getAttr (.var .principal) "rec")
+        (.record [("inner", .lit (.string "v"))])))
+      schema req esDetermined
+      (boolLit true),
+    -- an entity in the store with unknown attributes still has its required ones
+    testResult (mkPolicy (.hasAttr (.var .principal) "req")) schema req esUnknownAttrs
+      (boolLit true),
+    -- actions never have attributes or tags, even when not loaded
+    testResult (mkPolicy (.hasAttr (.var .action) "bogus")) schema req esNoAction
+      (boolLit false),
+    testResult (mkPolicy (.binaryApp .hasTag (.var .action) (.lit (.string "t")))) schema req es
+      (boolLit false),
+    test "undeclared entity type" ⟨λ _ => checkEq
+      (entitiesIsValid schema (Map.make [(⟨⟨"Bogus", []⟩, "x"⟩, ⟨.none, .none, .none⟩)]))
+      false⟩,
+  ]
+
+end UnitTest.TPE.AttrStates
+
+namespace UnitTest.TPE.Context
+open Cedar.TPE
+open Cedar.Spec
+open Cedar.Validation
+open Cedar.Data
+
+def E : EntityType := ⟨"E", []⟩
+
+def RecType : RecordType := Map.make [("inner", .required .string), ("opt", .optional .string)]
+
+def CtxType : RecordType :=
+  Map.make [("rec", .required (.record RecType)), ("flag", .required (.bool .anyBool))]
+
+def schema : Schema :=
+  ⟨Map.make [
+    (ActionType, .standard ⟨default, default, default⟩),
+    (E, .standard ⟨default, default, default⟩)
+  ],
+  Map.make [
+    (⟨ActionType, "a"⟩, ⟨Set.singleton E, Set.singleton E, default, CtxType⟩)
+  ]⟩
+
+def es : PartialEntities :=
+  Map.make [(⟨ActionType, "a"⟩, ⟨.some default, .some default, .some default⟩)]
+
+/-- The context knows only `rec.inner`. -/
+def req : PartialRequest :=
+  ⟨⟨E, .some "p"⟩, ⟨ActionType, "a"⟩, ⟨E, default⟩,
+   .some (Map.make [
+     ("rec", .partialRecord (Map.make [("inner", .value (.prim (.string "v")))]))
+   ])⟩
+
+def reqUnknownCtx : PartialRequest :=
+  ⟨⟨E, .some "p"⟩, ⟨ActionType, "a"⟩, ⟨E, default⟩, .none⟩
+
+def mkPolicy (x : Expr) : Policy :=
+  ⟨"0", .permit, .principalScope .any, .actionScope .any, .resourceScope .any, [⟨.when, x⟩]⟩
+
+def boolLit (b : Bool) : Residual := .val (.prim (.bool b)) (.bool .anyBool)
+
+def tests :=
+  suite "TPE resolution through a partly-known context"
+  [
+    testResult (mkPolicy (.binaryApp .eq
+        (.getAttr (.getAttr (.var .context) "rec") "inner") (.lit (.string "v"))))
+      schema req es
+      (boolLit true),
+    -- an unknown context exists, so its required attributes do too, including nested ones
+    testResult (mkPolicy (.hasAttr (.var .context) "flag")) schema reqUnknownCtx es
+      (boolLit true),
+    testResult (mkPolicy (.hasAttr (.getAttr (.var .context) "rec") "inner"))
+      schema reqUnknownCtx es
+      (boolLit true),
+  ]
+
+end UnitTest.TPE.Context
+
 open UnitTest.TPE
 
-def tests := [Basic.tests, Motivation.tests, Spec.tests, ExtHasAttr.tests, SchemaInformed.tests]
+def tests := [Basic.tests, Motivation.tests, Spec.tests, ExtHasAttr.tests, SchemaInformed.tests, AttrStates.tests, Context.tests]
 
 end UnitTest.TPE

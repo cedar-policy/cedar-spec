@@ -19,7 +19,8 @@ use crate::request::generate_requests;
 use crate::tasks::{BenchmarkTask, Target};
 use cedar_policy::proto::traits::Protobuf;
 use cedar_policy::{
-    Authorizer, PartialEntities, PartialEntityUid, PartialRequest, PolicySet, Request, Schema,
+    Authorizer, PartialContext, PartialEntities, PartialEntityUid, PartialRequest, PolicySet,
+    Request, Schema,
 };
 use cedar_policy_core::entities::{EntityJsonParser, NoEntitiesSchema, TCComputation};
 use cedar_policy_core::extensions::Extensions;
@@ -309,7 +310,7 @@ impl BenchmarkExecutor {
                             .clone(),
                         None,
                     ),
-                    None,
+                    PartialContext::unknown(),
                     &schema,
                 )
                 .into_diagnostic()

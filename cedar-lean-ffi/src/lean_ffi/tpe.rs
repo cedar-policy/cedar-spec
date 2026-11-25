@@ -211,7 +211,7 @@ mod test {
         PartialRecord::new(
             attrs
                 .into_iter()
-                .map(|(key, value)| (key.to_string(), PartialAttribute::Value(value))),
+                .map(|(key, value)| (key.to_string(), PartialAttribute::value(value))),
         )
     }
 
@@ -510,7 +510,7 @@ mod test {
 
         let account = PartialEntity::new(
             EntityUid::from_str(r#"Account::"checking""#).unwrap(),
-            partial_attrs([
+            Some(partial_attrs([
                 ("balance".into(), RestrictedExpression::new_long(10000)),
                 (
                     "owner".into(),
@@ -518,13 +518,13 @@ mod test {
                 ),
             ]),
             Some(HashSet::new()),
-            empty_record(),
+            Some(empty_record()),
             &schema,
         )
         .unwrap();
         let user = PartialEntity::new(
             EntityUid::from_str(r#"User::"alice""#).unwrap(),
-            partial_attrs([
+            Some(partial_attrs([
                 (
                     "name".into(),
                     RestrictedExpression::new_string("Alice".into()),
@@ -535,7 +535,7 @@ mod test {
                 r#"Account::"checking""#,
             )
             .unwrap()])),
-            empty_record(),
+            Some(empty_record()),
             &schema,
         )
         .unwrap();
@@ -598,7 +598,7 @@ mod test {
 
         let user = PartialEntity::new(
             EntityUid::from_str(r#"User::"alice""#).unwrap(),
-            partial_attrs([
+            Some(partial_attrs([
                 (
                     "name".into(),
                     RestrictedExpression::new_string("Alice".into()),
@@ -606,7 +606,7 @@ mod test {
                 ("age".into(), RestrictedExpression::new_long(30)),
             ]),
             Some(HashSet::new()),
-            empty_record(),
+            Some(empty_record()),
             &schema,
         )
         .unwrap();
@@ -658,7 +658,7 @@ mod test {
 
         let account = PartialEntity::new(
             EntityUid::from_str(r#"Account::"checking""#).unwrap(),
-            partial_attrs([
+            Some(partial_attrs([
                 ("balance".into(), RestrictedExpression::new_long(10000)),
                 (
                     "owner".into(),
@@ -666,13 +666,13 @@ mod test {
                 ),
             ]),
             Some(HashSet::new()),
-            empty_record(),
+            Some(empty_record()),
             &schema,
         )
         .unwrap();
         let user = PartialEntity::new(
             EntityUid::from_str(r#"User::"alice""#).unwrap(),
-            partial_attrs([
+            Some(partial_attrs([
                 (
                     "name".into(),
                     RestrictedExpression::new_string("Alice".into()),
@@ -683,7 +683,7 @@ mod test {
                 r#"Account::"checking""#,
             )
             .unwrap()])),
-            empty_record(),
+            Some(empty_record()),
             &schema,
         )
         .unwrap();
@@ -742,7 +742,7 @@ mod test {
 
         let user = PartialEntity::new(
             EntityUid::from_str(r#"User::"alice""#).unwrap(),
-            partial_attrs([
+            Some(partial_attrs([
                 (
                     "name".into(),
                     RestrictedExpression::new_string("Alice".into()),
@@ -753,7 +753,7 @@ mod test {
                 r#"Account::"checking""#,
             )
             .unwrap()])),
-            empty_record(),
+            Some(empty_record()),
             &schema,
         )
         .unwrap();
@@ -762,7 +762,7 @@ mod test {
             EntityUid::from_str(r#"Account::"checking""#).unwrap(),
             empty_record(), // unknown attrs
             Some(HashSet::new()),
-            empty_record(),
+            Some(empty_record()),
             &schema,
         )
         .unwrap();
@@ -843,7 +843,7 @@ mod test {
 
         let account = PartialEntity::new(
             EntityUid::from_str(r#"Account::"checking""#).unwrap(),
-            partial_attrs([
+            Some(partial_attrs([
                 ("balance".into(), RestrictedExpression::new_long(10000)),
                 (
                     "owner".into(),
@@ -851,13 +851,13 @@ mod test {
                 ),
             ]),
             Some(HashSet::new()),
-            empty_record(),
+            Some(empty_record()),
             &schema,
         )
         .unwrap();
         let user = PartialEntity::new(
             EntityUid::from_str(r#"User::"alice""#).unwrap(),
-            partial_attrs([
+            Some(partial_attrs([
                 (
                     "name".into(),
                     RestrictedExpression::new_string("Alice".into()),
@@ -868,7 +868,7 @@ mod test {
                 r#"Account::"checking""#,
             )
             .unwrap()])),
-            empty_record(),
+            Some(empty_record()),
             &schema,
         )
         .unwrap();
@@ -919,6 +919,86 @@ mod test {
         assert_eq!(lean_resp.decision, None);
         // 4 policies → 4 residuals
         assert_eq!(lean_resp.residuals.len(), 4);
+    }
+
+    /// Attribute states written as `partial` markers, including in a nested record and in the
+    /// context, reach Lean intact
+    #[test]
+    fn test_is_authorized_partial_attr_states() {
+        let schema = Schema::from_cedarschema_str(
+            r#"
+            entity User = { name: String, nick?: String, meta: { level: Long, tag?: String } };
+            entity Doc;
+            action view appliesTo {
+                principal: [User],
+                resource: [Doc],
+                context: { level: Long, mfa?: Bool }
+            };
+        "#,
+        )
+        .unwrap()
+        .0;
+        let marker = |arg| serde_json::json!({ "__extn": { "fn": "partial", "arg": arg } });
+        let entities = PartialEntities::from_json_value(
+            serde_json::json!([
+                {
+                    "uid": { "type": "User", "id": "alice" },
+                    "attrs": {
+                        "name": "Alice",
+                        "nick": marker("absent"),
+                        "meta": { "level": 5, "tag": marker("present") },
+                    },
+                    "parents": [],
+                },
+                { "uid": { "type": "Doc", "id": "d" }, "attrs": {}, "parents": [] },
+            ]),
+            &schema,
+        )
+        .unwrap();
+        let action = EntityUid::from_str(r#"Action::"view""#).unwrap();
+        let context = PartialContext::from_json_value(
+            serde_json::json!({ "level": marker("unknown"), "mfa": marker("present") }),
+            &action,
+            &schema,
+        )
+        .unwrap();
+        let request = PartialRequest::new(
+            PartialEntityUid::from_concrete(EntityUid::from_str(r#"User::"alice""#).unwrap()),
+            action,
+            PartialEntityUid::from_concrete(EntityUid::from_str(r#"Doc::"d""#).unwrap()),
+            context,
+            &schema,
+        )
+        .unwrap();
+        let policies = PolicySet::from_str(
+            r#"
+            permit(principal, action, resource) when { principal has nick };
+            permit(principal, action, resource) when { principal.meta has tag };
+            permit(principal, action, resource) when { principal.meta.level > 3 };
+            permit(principal, action, resource) when { principal.meta has tag && principal.meta.tag == "x" };
+            forbid(principal, action, resource) when { context has mfa && context.mfa };
+            permit(principal, action, resource) when { context.level > 1 };
+            "#,
+        )
+        .unwrap();
+
+        let rust_resp = policies
+            .tpe(&request, &entities, &schema)
+            .expect("Rust TPE call failed");
+        let lean_resp = CedarLeanFfi::new()
+            .is_authorized_partial(&policies, &request, &entities, &schema)
+            .expect("FFI call failed");
+
+        assert_tpe_responses_match(&rust_resp, &lean_resp);
+        let ids = |ids: &[&str]| {
+            ids.iter()
+                .map(|id| PolicyId::new(*id))
+                .collect::<HashSet<_>>()
+        };
+        assert_eq!(lean_resp.false_permits, ids(&["policy0"]));
+        assert_eq!(lean_resp.satisfied_permits, ids(&["policy1", "policy2"]));
+        assert_eq!(lean_resp.residual_permits, ids(&["policy3", "policy5"]));
+        assert_eq!(lean_resp.residual_forbids, ids(&["policy4"]));
     }
 
     #[test]
@@ -1126,9 +1206,9 @@ mod test {
         .unwrap();
         let action_entity = PartialEntity::new(
             EntityUid::from_str(r#"Action::"action""#).unwrap(),
-            empty_record(),
+            Some(empty_record()),
             Some(HashSet::new()),
-            empty_record(),
+            Some(empty_record()),
             &schema,
         )
         .unwrap();
