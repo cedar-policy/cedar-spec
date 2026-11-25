@@ -60,13 +60,87 @@ def toPartialEntityUID (p : PartialEntityUID) : TPE.PartialEntityUID :=
 
 end PartialEntityUID
 
+/-! ### AttrState -/
+
+inductive AttrStateKind where
+  | value | partialRecord | present | absent | unknown
+deriving Inhabited
+
+namespace AttrStateKind
+
+def fromInt : Int → Except String AttrStateKind
+  | 0 => .ok .value
+  | 1 => .ok .partialRecord
+  | 2 => .ok .present
+  | 3 => .ok .absent
+  | 4 => .ok .unknown
+  | n => .error s!"Field {n} does not exist in AttrState.Kind"
+
+instance : ProtoEnum AttrStateKind := { fromInt := fromInt }
+
+end AttrStateKind
+
+structure AttrState where
+  kind       : AttrStateKind := .value
+  value      : Option Expr := none
+  fieldNames : Array String := #[]
+  fields     : Array AttrState := #[]
+
+instance : Inhabited AttrState where
+  default := {}
+
+namespace AttrState
+
+def merge (x y : AttrState) : AttrState :=
+  { kind       := y.kind
+    value      := y.value.orElse (λ _ => x.value)
+    fieldNames := x.fieldNames ++ y.fieldNames
+    fields     := x.fields ++ y.fields }
+
+partial def parseField (t : Proto.Tag) : BParsec (MergeFn AttrState) := do
+  have : Message AttrState := ⟨parseField, merge⟩
+  match t.fieldNum with
+  | 1 =>
+    let x : AttrStateKind ← Field.guardedParse t
+    pureMergeFn (λ s => { s with kind := x })
+  | 2 =>
+    let x : Expr ← Field.guardedParse t
+    pureMergeFn (λ s => { s with value := some x })
+  | 3 => parseRepeatedFieldElement t (·.fieldNames) (update fieldNames)
+  | 4 => parseRepeatedFieldElement t (·.fields) (update fields)
+  | _ =>
+    t.wireType.skip
+    pure ignore
+
+instance : Message AttrState := ⟨parseField, merge⟩
+
+partial def toAttrState (s : AttrState) : Except String TPE.AttrState :=
+  match s.kind with
+  | .value => do
+    let some v := s.value | .error "AttrState: missing `value`"
+    .ok (.value (← Spec.Value.exprToValue v))
+  | .partialRecord => do
+    if s.fieldNames.size != s.fields.size then
+      .error "AttrState: `field_names` and `fields` differ in length"
+    let fields ← s.fields.mapM toAttrState
+    .ok (.partialRecord (Data.mapOfArray (s.fieldNames.zip fields)))
+  | .present => .ok .present
+  | .absent  => .ok .absent
+  | .unknown => .ok .unknown
+
+end AttrState
+
+private def toPartialRecord (m : Proto.Map String AttrState) : Except String TPE.PartialRecord := do
+  let pairs ← m.mapM fun (k, v) => do .ok (k, ← v.toAttrState)
+  .ok (Data.mapOfArray pairs)
+
 /-! ### PartialRequest -/
 
 structure PartialRequest where
   principal : PartialEntityUID
   action : EntityUID
   resource : PartialEntityUID
-  context : Proto.Map String Expr := default
+  context : Proto.Map String AttrState := default
   hasContext : Bool := false
 deriving Inhabited
 
@@ -91,10 +165,7 @@ instance : Message PartialRequest where
   }
 
 def toPartialRequest (p : PartialRequest) : Except String TPE.PartialRequest := do
-  let context ← if p.hasContext then do
-      let pairs ← p.context.mapM fun (k, v) => do .ok (k, ← Spec.Value.exprToValue v)
-      .ok (some (Data.mapOfArray pairs))
-    else .ok none
+  let context ← if p.hasContext then some <$> toPartialRecord p.context else .ok none
   .ok {
     principal := p.principal.toPartialEntityUID
     action    := p.action
@@ -108,9 +179,9 @@ end PartialRequest
 
 structure PartialEntity where
   uid : EntityUID
-  attrs : Proto.Map String Expr := default
+  attrs : Proto.Map String AttrState := default
   ancestors : Repeated EntityUID := default
-  tags : Proto.Map String Expr := default
+  tags : Proto.Map String AttrState := default
   hasAttrs : Bool := false
   hasAncestors : Bool := false
   hasTags : Bool := false
@@ -161,11 +232,9 @@ instance : Message PartialEntities where
 
   merge := (· ++ ·)
 
-private def convertMap (has : Bool) (m : Proto.Map String Expr) : Except String (Option (Data.Map Attr Value)) :=
-  if has then do
-    let pairs ← m.mapM fun (k, v) => do .ok (k, ← Spec.Value.exprToValue v)
-    .ok (some (Data.mapOfArray pairs))
-  else .ok none
+private def convertMap (has : Bool) (m : Proto.Map String AttrState) :
+  Except String (Option TPE.PartialRecord) :=
+  if has then some <$> toPartialRecord m else .ok none
 
 def toPartialEntities (e : PartialEntities) : Except String TPE.PartialEntities := do
   let pairs ← e.entities.mapM fun pe => do
