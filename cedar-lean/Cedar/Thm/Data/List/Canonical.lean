@@ -50,7 +50,7 @@ public theorem insertCanonical_not_nil [DecidableEq β] [LT β] [DecidableLT β]
     split at h <;> try trivial
     split at h <;> trivial
 
-public theorem insertCanonical_mem [LT β] [Cedar.Data.StrictLT β] [DecidableLT β]
+public theorem insertCanonical_mem [LT β] [DecidableLT β]
   {f : α → β} {xs : List α} (x : α) :
   x ∈ List.insertCanonical f x xs
 := by
@@ -303,7 +303,7 @@ public theorem insertCanonical_preserves_forallᵥ {α β γ} [LT α] [StrictLT 
       · contradiction
       · exact Forall₂.cons (by exact h₁) (by exact h₄)
 
-public theorem insertCanonical_map_fst {α β γ} [LT α] [StrictLT α] [DecidableLT α] (xs : List (α × β)) (f : β → γ) (x : α × β) :
+public theorem insertCanonical_map_fst {α β γ} [LT α] [DecidableLT α] (xs : List (α × β)) (f : β → γ) (x : α × β) :
   insertCanonical Prod.fst (Prod.map id f x) (map (Prod.map id f) xs) =
   map (Prod.map id f) (insertCanonical Prod.fst x xs)
 := by
@@ -319,7 +319,7 @@ public theorem insertCanonical_map_fst {α β γ} [LT α] [StrictLT α] [Decidab
         simp [ih, Prod.map]
       · simp [Prod.map]
 
-public theorem insertCanonical_map_fst_canonicalize {α β γ} [LT α] [StrictLT α] [DecidableLT α] (xs : List (α × β)) (f : β → γ) (x : α × β) :
+public theorem insertCanonical_map_fst_canonicalize {α β γ} [LT α] [DecidableLT α] (xs : List (α × β)) (f : β → γ) (x : α × β) :
   insertCanonical Prod.fst (Prod.map id f x) (canonicalize Prod.fst (map (Prod.map id f) xs)) =
   map (Prod.map id f) (insertCanonical Prod.fst x (canonicalize Prod.fst xs))
 := by
@@ -428,7 +428,7 @@ public theorem canonicalize_sortedBy [LT β] [StrictLT β] [DecidableLT β] (f :
     apply insertCanonical_sortedBy
     exact ih
 
-public theorem sortedBy_implies_canonicalize_eq [LT β] [StrictLT β] [DecidableLT β] {f : α → β} {xs : List α} :
+public theorem sortedBy_implies_canonicalize_eq [LT β] [DecidableLT β] {f : α → β} {xs : List α} :
   SortedBy f xs → (canonicalize f xs) = xs
 := by
   intro h₁
@@ -440,7 +440,7 @@ public theorem sortedBy_implies_canonicalize_eq [LT β] [StrictLT β] [Decidable
       specialize ih h₁
       simp [ih, insertCanonical, h₂]
 
-public theorem canonicalize_subseteq [LT β] [StrictLT β] [DecidableLT β] (f : α → β) (xs : List α) :
+public theorem canonicalize_subseteq [LT β] [DecidableLT β] (f : α → β) (xs : List α) :
   xs.canonicalize f ⊆ xs
 := by
   induction xs <;> simp only [canonicalize, Subset.refl]
@@ -452,7 +452,7 @@ public theorem canonicalize_subseteq [LT β] [StrictLT β] [DecidableLT β] (f :
     simp only [subset_cons_self]
 
 /-- Corollary of `canonicalize_subseteq` -/
-public theorem in_canonicalize_in_list [LT β] [StrictLT β] [DecidableLT β] {f : α → β} {x : α} {xs : List α} :
+public theorem in_canonicalize_in_list [LT β] [DecidableLT β] {f : α → β} {x : α} {xs : List α} :
   x ∈ xs.canonicalize f → x ∈ xs
 := by
   intro h₁
@@ -555,7 +555,7 @@ public theorem canonicalize_preserves_forallᵥ {α β γ} [LT α] [StrictLT α]
     apply insertCanonical_preserves_forallᵥ h₂
     exact canonicalize_preserves_forallᵥ p tl₁ tl₂ h₃
 
-public theorem canonicalize_of_map_fst {α β γ} [LT α] [StrictLT α] [DecidableLT α] (xs : List (α × β)) (f : β → γ) :
+public theorem canonicalize_of_map_fst {α β γ} [LT α] [DecidableLT α] (xs : List (α × β)) (f : β → γ) :
   List.canonicalize Prod.fst (List.map (Prod.map id f) xs) =
   List.map (Prod.map id f) (List.canonicalize Prod.fst xs)
 := by

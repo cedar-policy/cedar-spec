@@ -272,7 +272,7 @@ public theorem make_elts [LT α] [DecidableLT α] {s : Set α} :
   WellFormed s → Set.make s.elts = s
 := by grind [WellFormed, toList]
 
-public theorem make_sorted {α} [LT α] [DecidableLT α] [StrictLT α] {xs : List α} :
+public theorem make_sorted {α} [LT α] [DecidableLT α] {xs : List α} :
   xs.Sorted → Set.make xs = Set.mk xs
 := by
   intro h
@@ -327,7 +327,7 @@ public theorem elts_make_eqv [LT α] [DecidableLT α] [StrictLT α] {xs : List �
     exact h₁
 
 @[simp]
-public theorem make_nil [LT α] [DecidableLT α] [StrictLT α] :
+public theorem make_nil [LT α] [DecidableLT α] :
   Set.make [] (α := α) = Set.empty
 := by
   simp [make, List.canonicalize_nil, empty]
@@ -339,7 +339,7 @@ public theorem make_eq_empty [LT α] [DecidableLT α] [DecidableEq α] {xs : Lis
   simp only [make, empty, mk.injEq]
   exact (List.canonicalize_nil' id xs).symm
 
-public theorem make_singleton_nonempty [LT α] [DecidableLT α] [StrictLT α] [DecidableEq α] (a : α) :
+public theorem make_singleton_nonempty [LT α] [DecidableLT α] [DecidableEq α] (a : α) :
   Set.make [a] ≠ Set.empty
 := by
   simp [make, empty, List.canonicalize_singleton]
@@ -414,7 +414,7 @@ public theorem make_cons [LT α] [DecidableLT α] {xs ys : List α} {a : α} :
 
 /-! ### inter and union -/
 
-public theorem inter_def {α} [LT α] [StrictLT α] [DecidableLT α] [DecidableEq α] {s₁ s₂ : Set α} :
+public theorem inter_def {α} [LT α] [DecidableLT α] [DecidableEq α] {s₁ s₂ : Set α} :
   s₁ ∩ s₂ = s₁.intersect s₂
 := by simp only [Inter.inter]
 
@@ -443,14 +443,14 @@ public theorem inter_wf {α} [LT α] [StrictLT α] [DecidableLT α] [DecidableEq
   exact h₃
 
 @[simp]
-public theorem inter_empty_left {α} [LT α] [StrictLT α] [DecidableLT α] [DecidableEq α] (s : Set α) :
+public theorem inter_empty_left {α} [LT α] [DecidableLT α] [DecidableEq α] (s : Set α) :
  Set.empty ∩ s = Set.empty
 := by
   cases s ; rename_i xs
   simp only [Inter.inter, intersect, List.inter, elts, List.elem_eq_mem, empty, List.filter_nil]
 
 @[simp]
-public theorem inter_empty_right {α} [LT α] [StrictLT α] [DecidableLT α] [DecidableEq α] (s : Set α) :
+public theorem inter_empty_right {α} [LT α] [DecidableLT α] [DecidableEq α] (s : Set α) :
  s ∩ Set.empty = Set.empty
 := by
   cases s ; rename_i xs
@@ -458,7 +458,7 @@ public theorem inter_empty_right {α} [LT α] [StrictLT α] [DecidableLT α] [De
     decide_false, mk.injEq, List.filter_eq_nil_iff, not_false_eq_true, implies_true, reduceCtorEq]
 
 @[simp]
-public theorem inter_self {α} [LT α] [StrictLT α] [DecidableLT α] [DecidableEq α] (s : Set α) :
+public theorem inter_self {α} [LT α] [DecidableLT α] [DecidableEq α] (s : Set α) :
  s ∩ s = s
 := by
   simp only [Inter.inter, intersect, List.inter, elts, List.elem_eq_mem]
@@ -476,7 +476,7 @@ public theorem inter_self {α} [LT α] [StrictLT α] [DecidableLT α] [Decidable
     intro _ h
     simp only [h, implies_true]
 
-public theorem intersects_def {α} [LT α] [StrictLT α] [DecidableLT α] [DecidableEq α] {s₁ s₂ : Set α} :
+public theorem intersects_def {α} [LT α] [DecidableLT α] [DecidableEq α] {s₁ s₂ : Set α} :
  s₁.intersects s₂ = ¬ (s₁ ∩ s₂).isEmpty
 := by
   simp only [Bool.not_eq_true, eq_iff_iff]
@@ -498,7 +498,7 @@ public theorem intersects_def {α} [LT α] [StrictLT α] [DecidableLT α] [Decid
     rw [mem_inter_iff] at h
     exists x
 
-public theorem intersects_iff_exists {α} [LT α] [StrictLT α] [DecidableLT α] [DecidableEq α] {s₁ s₂ : Set α} :
+public theorem intersects_iff_exists {α} [LT α] [DecidableLT α] [DecidableEq α] {s₁ s₂ : Set α} :
  s₁.intersects s₂ ↔ ∃ a, a ∈ s₁ ∧ a ∈ s₂
 := by
   constructor <;> intro h
@@ -794,7 +794,7 @@ public theorem filter_wf [LT α] [DecidableLT α] [StrictLT α] (p : α → Bool
   apply List.filter_sortedBy
 
 @[simp]
-public theorem mem_filter [LT α] [DecidableLT α] [StrictLT α] (p : α → Bool) (s : Set α) (e : α):
+public theorem mem_filter [LT α] [DecidableLT α] (p : α → Bool) (s : Set α) (e : α):
   e ∈ s.filter p ↔ (e ∈ s ∧ p e)
 := by
   simp only [filter]
@@ -807,11 +807,11 @@ public theorem difference_wf [LT α] [DecidableLT α] [StrictLT α] [DecidableEq
 := by apply filter_wf
 
 @[simp]
-public theorem mem_difference [LT α] [DecidableLT α] [StrictLT α] [DecidableEq α] (s₁ s₂ : Set α) (e : α):
+public theorem mem_difference [LT α] [DecidableLT α] [DecidableEq α] (s₁ s₂ : Set α) (e : α):
   e ∈ s₁.difference s₂ ↔ (e ∈ s₁ ∧ e ∉ s₂)
 := by simp [difference, mem_filter, ←not_contains_prop_bool_equiv]
 
-public theorem difference_subset [LT α] [DecidableLT α] [StrictLT α] [DecidableEq α] (s₁ s₂ : Set α) :
+public theorem difference_subset [LT α] [DecidableLT α] [DecidableEq α] (s₁ s₂ : Set α) :
   (s₁.difference s₂) ⊆ s₁
 := by
   rw [subset_def]

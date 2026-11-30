@@ -111,18 +111,18 @@ public theorem mapUnion_cons {α β} [LT α] [StrictLT α] [DecidableLT α] {f :
   rw [foldl_union_init (a := Set.empty) (b := f hd)]
 
 @[simp]
-public theorem mapUnion_singleton {α β} [LT α] [StrictLT α] [DecidableLT α] {f : β → Set α} {x : β} :
+public theorem mapUnion_singleton {α β} [LT α] [DecidableLT α] {f : β → Set α} {x : β} :
   [x].mapUnion f = f x
 := by
   simp [List.mapUnion, EmptyCollection.emptyCollection, Set.union_empty_left]
 
-public theorem mapUnion_pair {α β} [LT α] [StrictLT α] [DecidableLT α] {f : β → Set α} {x y : β} :
+public theorem mapUnion_pair {α β} [LT α] [DecidableLT α] {f : β → Set α} {x y : β} :
   [x, y].mapUnion f = f x ∪ f y
 := by
   simp [List.mapUnion, EmptyCollection.emptyCollection, Set.union_empty_left]
 
 @[simp]
-public theorem mapUnion_map [LT α] [StrictLT α] [DecidableLT α] {f : β → Set α} {g : γ → β} {xs : List γ} :
+public theorem mapUnion_map [LT α] [DecidableLT α] {f : β → Set α} {g : γ → β} {xs : List γ} :
   List.mapUnion f (xs.map g) = xs.mapUnion (f ∘ g)
 := by
   simp [List.mapUnion, List.foldl_map]
@@ -207,7 +207,7 @@ public theorem mapUnion_filterMap {α β γ} [LT α] [StrictLT α] [DecidableLT 
       apply ih
       apply Set.union_empty_right
 
-public theorem mapUnion_congr {α β} [LT α] [StrictLT α] [DecidableLT α] [DecidableEq α] (f g : β → Set α) {xs : List β} :
+public theorem mapUnion_congr {α β} [LT α] [DecidableLT α] [DecidableEq α] (f g : β → Set α) {xs : List β} :
   (∀ b ∈ xs, f b = g b) → xs.mapUnion f = xs.mapUnion g
 := by
   intro h
@@ -225,7 +225,7 @@ public theorem mapUnion_congr {α β} [LT α] [StrictLT α] [DecidableLT α] [De
     apply h
     simp only [List.mem_cons, htl, or_true]
 
-public theorem mapUnion_eq_mapUnion_id_map {α β} [LT α] [StrictLT α] [DecidableLT α] [DecidableEq α] (f : β → Set α) {xs : List β} :
+public theorem mapUnion_eq_mapUnion_id_map {α β} [LT α] [DecidableLT α] [DecidableEq α] (f : β → Set α) {xs : List β} :
   xs.mapUnion f = (xs.map f).mapUnion id
 := by
   simp only [List.mapUnion]
@@ -237,13 +237,13 @@ public theorem mapUnion_eq_mapUnion_id_map {α β} [LT α] [StrictLT α] [Decida
     simp only [List.foldl_cons, id_eq, List.map_cons]
     apply ih
 
-public theorem mapUnion_eq_of_map_eq {α β γ} [LT α] [StrictLT α] [DecidableLT α] [DecidableEq α] {f : β → Set α} {g : γ → Set α} {xs : List β} {ys : List γ} :
+public theorem mapUnion_eq_of_map_eq {α β γ} [LT α] [DecidableLT α] [DecidableEq α] {f : β → Set α} {g : γ → Set α} {xs : List β} {ys : List γ} :
   xs.map f = ys.map g → xs.mapUnion f = ys.mapUnion g
 := by
   intro h
   rw [mapUnion_eq_mapUnion_id_map, h, ← mapUnion_eq_mapUnion_id_map]
 
-private theorem foldl_union_append {α β} [LT α] [StrictLT α] [DecidableLT α] [DecidableEq α] {g : β → Set α} {xs ys : List β} {a : Set α} :
+private theorem foldl_union_append {α β} [LT α] [DecidableLT α] [DecidableEq α] {g : β → Set α} {xs ys : List β} {a : Set α} :
   List.foldl (λ acc b => acc ∪ g b) a (xs.append ys) = List.foldl (λ acc b => acc ∪ g b) (List.foldl (λ acc b => acc ∪ g b) a xs) ys
 := by
   induction xs generalizing a
