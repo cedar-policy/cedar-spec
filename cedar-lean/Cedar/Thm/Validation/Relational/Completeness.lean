@@ -268,7 +268,7 @@ theorem wfCedarType_typeValid {env : TypeEnv} :
   | string => intro _; exact TypeValid.string
   | entity ets ety hdef => intro hbr; exact TypeValid.entity ety (hbr ety hdef)
   | set ets ty hwf ih => intro hbr; exact TypeValid.set _ (ih hbr)
-  | record ets attrs hwa ih => intro hbr; exact TypeValid.record _ (ih hbr)
+  | record ets attrs hwa ih => intro hbr; exact TypeValid.record _ (typeValidFields_iff.mpr (ih hbr))
   | extDecimal => intro _; exact TypeValid.ext _
   | extIPAddr => intro _; exact TypeValid.ext _
   | extDatetime => intro _; exact TypeValid.ext _
@@ -316,7 +316,7 @@ theorem wfEntitiesGo_attrs_typeValid {env : TypeEnv} {allNames entries built nam
     rcases List.mem_cons.mp hmem with heq | hmem
     · simp only [Prod.mk.injEq] at heq; obtain ⟨_, he⟩ := heq; subst he
       simp only [EntitySchemaEntry.attrs]
-      exact TypeValid.record [] (by intro p hp; simp at hp)
+      exact TypeValid.record [] .nil
     · exact ih hbridge hsub' ety entry hmem
 
 /-- Each entry's tag type in a well-formed entity schema is `TypeValid`. -/
@@ -507,7 +507,7 @@ theorem lub?_typeValid {env : TypeEnv} (ty₁ ty₂ : CedarType) :
   | case4 ty₂ hb hs hr =>
     intro t h _ hv2; rw [Cedar.Thm.lub_refl] at h; simp only [Option.some.injEq] at h; subst h; exact hv2
   | case5 a ty₂ hne _ _ _ => intro t h _ _; simp only [lub?] at h; split at h <;> simp_all
-  | case6 => rename_i r h _ _; simp only [lubRecordType, Option.some.injEq] at h; subst h; exact TypeValid.record [] (by simp)
+  | case6 => rename_i r h _ _; simp only [lubRecordType, Option.some.injEq] at h; subst h; exact TypeValid.record [] .nil
   | case7 k₁ v₁ r₁ k₂ v₂ r₂ hbne => rename_i r h _ _; simp [lubRecordType, hbne] at h
   | case8 k₁ v₁ r₁ k₂ v₂ r₂ hbne ihq ihr =>
     rename_i r h hvr1 hvr2
@@ -522,13 +522,14 @@ theorem lub?_typeValid {env : TypeEnv} (ty₁ ty₂ : CedarType) :
       | some tys =>
         rw [hty, htys] at h; simp only [Option.bind_some_fun, Option.some.injEq] at h; subst h
         cases hvr1 with | record _ hc1 => cases hvr2 with | record _ hc2 =>
-          refine TypeValid.record _ ?_
+          replace hc1 := typeValidFields_iff.mp hc1; replace hc2 := typeValidFields_iff.mp hc2
+          refine TypeValid.record _ (typeValidFields_iff.mpr ?_)
           intro p hp
           rcases List.mem_cons.mp hp with rfl | hpm
           · exact ihq hty (hc1 (k₁, v₁) (by simp)) (hc2 (k₁, v₂) (by simp))
-          · have hrec := ihr htys (TypeValid.record _ (fun q hq => hc1 q (by simp [hq])))
-              (TypeValid.record _ (fun q hq => hc2 q (by simp [hq])))
-            cases hrec with | record _ hct => exact hct p hpm
+          · have hrec := ihr htys (TypeValid.record _ (typeValidFields_iff.mpr fun q hq => hc1 q (by simp [hq])))
+              (TypeValid.record _ (typeValidFields_iff.mpr fun q hq => hc2 q (by simp [hq])))
+            cases hrec with | record _ hct => exact typeValidFields_iff.mp hct p hpm
   | case9 t ty₂ _ _ => rename_i r h _ _; simp [lubRecordType] at h
   | case10 ty₁ ty₂ ih =>
     rename_i q h hv1 hv2; simp only [lubQualifiedType] at h
@@ -555,6 +556,7 @@ theorem getAttrInRecord_typeValid {env : TypeEnv} {ty rty x a c aty ac}
   simp only [getAttrInRecord] at hg
   cases hrec with
   | record rts hcomp =>
+    replace hcomp := typeValidFields_iff.mp hcomp
     split at hg
     · rename_i qty hfind
       simp only [ok, Except.ok.injEq, Prod.mk.injEq] at hg; obtain ⟨rfl, _⟩ := hg
@@ -986,7 +988,7 @@ theorem typeOf_type_valid {env : TypeEnv} (hwf : EnvAssumptions env) :
           omega
         exact ih ax.1 ax.2 hsz htyp
       simp only [TypedExpr.typeOf]
-      refine TypeValid.record _ ?_
+      refine TypeValid.record _ (typeValidFields_iff.mpr ?_)
       intro q hq
       have hqL := Map.mem_make_mem_list hq
       simp only [List.mem_map] at hqL
@@ -2090,7 +2092,8 @@ theorem typeOf_complete {env : TypeEnv} (hwf : EnvAssumptions env) :
           by_cases hal : IsActionLitMemSet x₁ x₂ acts
           · -- action-literal set membership
             cases hal with
-            | mk uid₁ xs _ entry hmcA hall =>
+            | mk uid₁ uidsL xs _ entry hmcA hlits =>
+              have hall := entityUIDLits_iff.mp ⟨_, hlits⟩
               have hty1 := litEntity_typeOf h1
               have hc1 : acts.contains uid₁ = true := mapContains_contains hnda hmcA
               obtain ⟨uids, huids⟩ := mapM_entityUID?_all_lits hall
@@ -2105,13 +2108,13 @@ theorem typeOf_complete {env : TypeEnv} (hwf : EnvAssumptions env) :
                 have hais := actionInSet_of_mem huids hu_mem
                   (descendentOf_actionDescendentOf hmcA hnda hu_desc)
                 exact ⟨[], HasType.binaryAppMemActionLitSetTt uid₁ xs c ets acts reqty ety₂
-                  (IsActionLitMemSet.mk uid₁ xs acts entry hmcA hall) hais
+                  (IsActionLitMemSet.mk uid₁ uidsL xs acts entry hmcA hlits) hais
                   (hty1 ▸ hHT1) (heq2 ▸ hHT2), fun _ => Iff.rfl⟩
               · rw [ite_eq_right hany]
                 have hnais : ¬ ActionInSet acts uid₁ xs :=
                   fun ha => hany (actionInSet_any ha huids hnda)
                 exact ⟨[], HasType.binaryAppMemActionLitSetFf uid₁ xs c ets acts reqty ety₂
-                  (IsActionLitMemSet.mk uid₁ xs acts entry hmcA hall) hnais
+                  (IsActionLitMemSet.mk uid₁ uidsL xs acts entry hmcA hlits) hnais
                   (hty1 ▸ hHT1) (heq2 ▸ hHT2), fun _ => Iff.rfl⟩
           · -- generic set membership: mirror the entity/entity case — split on `ets.find? ety₁`
             rw [typeOfInₛ_fallback hal]
@@ -2581,15 +2584,15 @@ theorem typeOf_complete {env : TypeEnv} (hwf : EnvAssumptions env) :
 /-- Every environment described by the relational schema spec (`Schema.WfTypeEnv`)
     satisfies `EnvAssumptions`. -/
 theorem Schema.WfTypeEnv.envAssumptions {env : TypeEnv} (hwf : Schema.WfTypeEnv env) :
-    EnvAssumptions env where
-  ets_keys_nodup := wfTypeEnv_ets_nodup hwf
-  acts_keys_nodup := wfTypeEnv_acts_nodup hwf
-  attrs_tyWf := wfTypeEnv_attrs?_tyWf hwf
-  tags_tyWf := wfTypeEnv_tags?_tyWf hwf
-  context_tyWf := wfTypeEnv_context_tyWf hwf
-  attrs_typeValid := wfTypeEnv_attrs?_typeValid hwf
-  tags_typeValid := wfTypeEnv_tags?_typeValid hwf
-  reqty_valid := wfTypeEnv_reqty_valid hwf
+    EnvAssumptions env := .ofLookups
+  (ets_keys_nodup := wfTypeEnv_ets_nodup hwf)
+  (acts_keys_nodup := wfTypeEnv_acts_nodup hwf)
+  (attrs_tyWf := wfTypeEnv_attrs?_tyWf hwf)
+  (tags_tyWf := wfTypeEnv_tags?_tyWf hwf)
+  (context_tyWf := wfTypeEnv_context_tyWf hwf)
+  (attrs_typeValid := wfTypeEnv_attrs?_typeValid hwf)
+  (tags_typeValid := wfTypeEnv_tags?_typeValid hwf)
+  (reqty_valid := wfTypeEnv_reqty_valid hwf)
 
 /-- `HasType false false` characterizes the typechecker: on an environment satisfying
     `EnvAssumptions`, the relation derives type `ty` for `x` exactly when `typeOf` succeeds with

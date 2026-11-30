@@ -190,7 +190,7 @@ theorem instanceOfType_iff {ets : EntitySchema} {acts : ActionSchema}
       exact .set _ _ _ _ (instanceOfTypeList_iff.mpr fun v hv => (ih v hv).mpr (h v hv))
   | .record ⟨avs⟩, .record ⟨rty⟩, hwf => by
     have ⟨hnd, hq⟩ : (rty.map Prod.fst).Nodup ∧ ∀ q ∈ rty.map Prod.snd, TyWfQ q := by
-      cases hwf; constructor <;> assumption
+      cases hwf with | record _ hnd hfs => exact ⟨hnd, tyWfFields_iff.mp hfs⟩
     rw [instanceOfType_record_iff hnd]
     have ih : ∀ p ∈ avs, ∀ qty : QualifiedType, MapContains p.1 qty (.mk rty) →
         (InstanceOfType ets acts p.2 qty.getType ↔

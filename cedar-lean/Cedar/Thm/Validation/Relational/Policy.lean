@@ -821,14 +821,15 @@ theorem SubstAction.parserImage_iff {uid : EntityUID} {x x' : Expr} :
     ⟨fun | .extHasAttr _ _ _ hp h => .extHasAttr _ _ _ hp (ha.mp h),
      fun | .extHasAttr _ _ _ hp h => .extHasAttr _ _ _ hp (ha.mpr h)⟩
   | .set _ _ _ hl =>
-    have hl := hl.parserImage_iff
+    have hl := parserImageList_iff.trans (hl.parserImage_iff.trans parserImageList_iff.symm)
     ⟨fun | .set _ h => .set _ (hl.mp h), fun | .set _ h => .set _ (hl.mpr h)⟩
   | .record _ _ _ hr =>
     have ⟨hk, hv⟩ := hr.parserImage_iff
+    have hv := parserImageFields_iff.trans (hv.trans parserImageFields_iff.symm)
     ⟨fun | .record _ hn h => .record _ (hk ▸ hn) (hv.mp h),
      fun | .record _ hn h => .record _ (hk ▸ hn) (hv.mpr h)⟩
   | .call _ _ _ _ hl =>
-    have hl := hl.parserImage_iff
+    have hl := parserImageList_iff.trans (hl.parserImage_iff.trans parserImageList_iff.symm)
     ⟨fun | .call _ _ h => .call _ _ (hl.mp h), fun | .call _ _ h => .call _ _ (hl.mpr h)⟩
 
 theorem SubstActionList.parserImage_iff {uid : EntityUID} {xs xs' : List Expr} :

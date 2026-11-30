@@ -45,6 +45,107 @@ open Cedar.Spec
 open Cedar.Data
 open Cedar.Validation
 
+/-! ## `EnvAssumptions` read through lookups -/
+
+theorem entitySchemaWf_iff {env : TypeEnv} {l : List (EntityType × EntitySchemaEntry)} :
+    EntitySchemaWf env l ↔ ∀ p ∈ l, TyWf (.record p.2.attrs) ∧ TypeValid env (.record p.2.attrs) ∧
+      TagsWf env p.2.tags? := by
+  induction l with
+  | nil => exact ⟨fun _ _ h => (nomatch h), fun _ => .nil⟩
+  | cons p l ih =>
+    constructor
+    · intro h
+      cases h with
+      | cons _ _ _ ha hv ht hl =>
+        simp only [List.mem_cons, forall_eq_or_imp]; exact ⟨⟨ha, hv, ht⟩, ih.1 hl⟩
+    · intro h
+      obtain ⟨ety, e⟩ := p
+      have ⟨ha, hv, ht⟩ := h (ety, e) (by simp)
+      exact .cons ety e l ha hv ht (ih.2 fun q hq => h q (by simp [hq]))
+
+theorem find?_eq_some_of_mem_nodup {α β} [BEq α] [LawfulBEq α] {l : List (α × β)} {k : α} {v : β}
+    (hnd : (l.map Prod.fst).Nodup) (hm : (k, v) ∈ l) :
+    (Map.mk l).find? k = some v := by
+  simp only [Map.find?, Map.toList]
+  induction l with
+  | nil => exact nomatch hm
+  | cons p l ih =>
+    obtain ⟨k', v'⟩ := p
+    simp only [List.map_cons, List.nodup_cons, List.mem_map] at hnd
+    rcases List.mem_cons.1 hm with h | h
+    · cases h; simp
+    · have hne : k' ≠ k := fun he => hnd.1 ⟨(k, v), h, he ▸ rfl⟩
+      have hb : (k' == k) = false := beq_false_of_ne hne
+      simp only [List.find?_cons, hb]
+      exact ih hnd.2 h
+
+theorem entitySchemaWf_of_find? {env : TypeEnv} {ets : EntitySchema} {ety : EntityType}
+    {e : EntitySchemaEntry} (h : EntitySchemaWf env ets.toList) (hf : ets.find? ety = some e) :
+    TyWf (.record e.attrs) ∧ TypeValid env (.record e.attrs) ∧ TagsWf env e.tags? :=
+  entitySchemaWf_iff.1 h (ety, e) (Map.find?_mem_toList hf)
+
+theorem EnvAssumptions.attrs_tyWf {env : TypeEnv} (hwf : EnvAssumptions env) {ety rty}
+    (h : EntitySchema.attrs? env.ets ety = some rty) : TyWf (.record rty) := by
+  simp only [EntitySchema.attrs?, Option.map_eq_some_iff] at h
+  obtain ⟨e, hf, rfl⟩ := h
+  exact (entitySchemaWf_of_find? hwf.ets_wf hf).1
+
+theorem EnvAssumptions.attrs_typeValid {env : TypeEnv} (hwf : EnvAssumptions env) {ety rty}
+    (h : EntitySchema.attrs? env.ets ety = some rty) : TypeValid env (.record rty) := by
+  simp only [EntitySchema.attrs?, Option.map_eq_some_iff] at h
+  obtain ⟨e, hf, rfl⟩ := h
+  exact (entitySchemaWf_of_find? hwf.ets_wf hf).2.1
+
+theorem EnvAssumptions.tags_tyWf {env : TypeEnv} (hwf : EnvAssumptions env) {ety ty}
+    (h : EntitySchema.tags? env.ets ety = some (some ty)) : TyWf ty := by
+  simp only [EntitySchema.tags?, Option.map_eq_some_iff] at h
+  obtain ⟨e, hf, ht⟩ := h
+  have h3 := (entitySchemaWf_of_find? hwf.ets_wf hf).2.2
+  rw [ht] at h3
+  cases h3 with | some _ h _ => exact h
+
+theorem EnvAssumptions.tags_typeValid {env : TypeEnv} (hwf : EnvAssumptions env) {ety ty}
+    (h : EntitySchema.tags? env.ets ety = some (some ty)) : TypeValid env ty := by
+  simp only [EntitySchema.tags?, Option.map_eq_some_iff] at h
+  obtain ⟨e, hf, ht⟩ := h
+  have h3 := (entitySchemaWf_of_find? hwf.ets_wf hf).2.2
+  rw [ht] at h3
+  cases h3 with | some _ _ h => exact h
+
+/-- `EnvAssumptions` from its properties read through `attrs?` and `tags?` lookups. -/
+theorem EnvAssumptions.ofLookups {env : TypeEnv}
+    (ets_keys_nodup : (env.ets.toList.map Prod.fst).Nodup)
+    (acts_keys_nodup : (env.acts.toList.map Prod.fst).Nodup)
+    (attrs_tyWf : ∀ {ety rty}, EntitySchema.attrs? env.ets ety = some rty → TyWf (.record rty))
+    (tags_tyWf : ∀ {ety ty}, EntitySchema.tags? env.ets ety = some (some ty) → TyWf ty)
+    (context_tyWf : TyWf (.record env.reqty.context))
+    (attrs_typeValid :
+      ∀ {ety rty}, EntitySchema.attrs? env.ets ety = some rty → TypeValid env (.record rty))
+    (tags_typeValid :
+      ∀ {ety ty}, EntitySchema.tags? env.ets ety = some (some ty) → TypeValid env ty)
+    (reqty_valid :
+      ValidEntityType env.reqty.principal env.ets env.acts ∧
+      ValidEntityType env.reqty.resource env.ets env.acts ∧
+      ValidEntityType env.reqty.action.ty env.ets env.acts ∧
+      TypeValid env (.record env.reqty.context)) :
+    EnvAssumptions env where
+  ets_keys_nodup := ets_keys_nodup
+  acts_keys_nodup := acts_keys_nodup
+  ets_wf := by
+    refine entitySchemaWf_iff.2 fun ⟨ety, e⟩ hm => ?_
+    have hf : env.ets.find? ety = some e := find?_eq_some_of_mem_nodup ets_keys_nodup hm
+    have ha : EntitySchema.attrs? env.ets ety = some e.attrs := by
+      simp only [EntitySchema.attrs?, hf, Option.map_some]
+    refine ⟨attrs_tyWf ha, attrs_typeValid ha, ?_⟩
+    cases ht : e.tags? with
+    | none => exact .none
+    | some ty =>
+      have htg : EntitySchema.tags? env.ets ety = some (some ty) := by
+        simp only [EntitySchema.tags?, hf, Option.map_some, ht]
+      exact .some ty (tags_tyWf htg) (tags_typeValid htg)
+  context_tyWf := context_tyWf
+  reqty_valid := reqty_valid
+
 /-! ## Capability set-equality -/
 
 /-- Two capability lists are equivalent when they have the same elements. -/
@@ -1029,7 +1130,8 @@ theorem typeOfInₛ_fallback {ety₁ ety₂ : EntityType} {x₁ x₂ : Expr} {en
       obtain ⟨entry, hmc⟩ := contains_mapContains hcont
       obtain ⟨xs, hxs, hall⟩ := entityUIDs?_some he
       refine h ?_; rw [hx1, hxs]
-      exact IsActionLitMemSet.mk uid₁ xs env.acts entry hmc hall
+      obtain ⟨uids', hl⟩ := entityUIDLits_iff.mpr hall
+      exact IsActionLitMemSet.mk uid₁ uids' xs env.acts entry hmc hl
 
 /-! ## `typeOf` produces record types with distinct keys (`TyWf`) -/
 
@@ -1070,7 +1172,7 @@ theorem wfCedarType_tyWf {ets ty} (h : Schema.WfCedarType ets ty) : TyWf ty := b
   | entity => exact TyWf.entity _
   | set _ _ _ ih => exact TyWf.set _ ih
   | record ets attrs hwa ihf =>
-    exact TyWf.record (.mk attrs) (by simpa using (wfAttrs_keys hwa).1) (by simpa using ihf)
+    exact TyWf.record (.mk attrs) (by simpa using (wfAttrs_keys hwa).1) (tyWfFields_iff.mpr (by simpa using ihf))
   | extDecimal => exact TyWf.ext _
   | extIPAddr => exact TyWf.ext _
   | extDatetime => exact TyWf.ext _
@@ -1119,10 +1221,11 @@ theorem lub_tyWf (ty₁ ty₂ : CedarType) :
     | some lub =>
       rw [hlub] at h; simp only [Option.bind_some_fun, Option.some.injEq] at h; subst h
       cases h1 with | record _ hnd1 hfs1 => cases h2 with | record _ hnd2 hfs2 =>
+        replace hfs1 := tyWfFields_iff.mp hfs1; replace hfs2 := tyWfFields_iff.mp hfs2
         simp only [show (Map.mk r₁).toList = r₁ from rfl] at hnd1 hfs1
         simp only [show (Map.mk r₂).toList = r₂ from rfl] at hnd2 hfs2
         obtain ⟨hkeys, hfields⟩ := ih3 hfs1 hfs2 hlub
-        refine TyWf.record _ ?_ ?_
+        refine TyWf.record _ ?_ (tyWfFields_iff.mpr ?_)
         · simp only [show (Map.mk lub).toList = lub from rfl, hkeys]; exact hnd1
         · simp only [show (Map.mk lub).toList = lub from rfl]; exact hfields
   | case4 ty₂ _ _ _ =>
@@ -1200,7 +1303,7 @@ theorem sortedBy_map_nodup {α β} [LT β] [StrictLT β] {f : α → β} {xs : L
 theorem tyWf_record_find {rty : Map Attr QualifiedType} {a : Attr} {qty : QualifiedType}
     (h : TyWf (.record rty)) (hf : rty.find? a = some qty) : TyWfQ qty := by
   cases h with
-  | record _ _ hfields => exact hfields _ (List.mem_map_of_mem (Map.find?_mem_toList hf))
+  | record _ _ hfields => exact tyWfFields_iff.mp hfields _ (List.mem_map_of_mem (Map.find?_mem_toList hf))
 
 /-- `foldlM lub?` over well-formed types yields a well-formed type. -/
 theorem foldlM_lub_tyWf {init : CedarType} {rest : List CedarType} {ty : CedarType}
@@ -1236,7 +1339,7 @@ theorem wfEntitiesGo_mem_attrs_tyWf {built names allNames entries}
     rcases List.mem_cons.mp hmem with heq | hmem
     · simp only [Prod.mk.injEq] at heq; obtain ⟨_, he⟩ := heq; subst he
       simp only [EntitySchemaEntry.attrs]
-      exact TyWf.record Map.empty (by simp [Map.empty, Map.toList]) (by simp [Map.empty, Map.toList])
+      exact TyWf.record Map.empty (by simp [Map.empty, Map.toList]) .nil
     · exact ih hmem
 
 /-- Every entry's tag type in a well-formed entity schema is `TyWf`. -/
@@ -1783,7 +1886,7 @@ theorem typeOf_tyWf {env : TypeEnv} (hwf : EnvAssumptions env) :
           obtain ⟨a, x⟩ := p
           simp only [sizeOf, Prod._sizeOf_1] at *
           omega)) hm
-      refine TyWf.record _ ?_ ?_
+      refine TyWf.record _ ?_ (tyWfFields_iff.mpr ?_)
       · rw [Map.toList_make_eq_canonicalize]
         exact sortedBy_map_nodup (List.canonicalize_sortedBy Prod.fst _)
       · intro q hq
@@ -2453,7 +2556,6 @@ theorem hasType_sound {decl syn : Bool} {x : Expr} {c : Capabilities} {env : Typ
     have hja : justType (typeOf a c env) = .ok ta := by rw [hta]; rfl
     obtain ⟨t, ts, rfl, hall⟩ := hip.cons_all
     refine ⟨.call .isInRange (ta :: txs) (.bool .anyBool), ∅, ?_, rfl, fun _ => Iff.rfl⟩
-    simp only [id] at htxs
     simp only [typeOf, List.mapM₁_eq_mapM (fun x => justType (typeOf x c env)), List.mapM_cons,
       hja, hjxs, bind, Except.bind, pure, Except.pure, typeOfCall, typeOfIsInRange,
       List.map_cons, htta, htxs, hall, ite_true, ok]
@@ -2604,11 +2706,11 @@ theorem hasType_sound {decl syn : Bool} {x : Expr} {c : Capabilities} {env : Typ
     obtain ⟨t2, c2, h2, ht2, _⟩ := ih2 hwf
     have hnd := hwf.acts_keys_nodup
     obtain ⟨entry, hmc⟩ : ∃ e, MapContains uid₁ e acts := by
-      cases a1 with | mk _ _ _ e hmc _ => exact ⟨e, hmc⟩
+      cases a1 with | mk _ _ _ _ e hmc _ => exact ⟨e, hmc⟩
     have hc1 : acts.contains uid₁ = true := by
       simp [ActionSchema.contains, mapContains_find?_nodup hmc hnd]
     have hall : ∀ x ∈ xs, ∃ uid, x = .lit (.entityUID uid) := by
-      cases a1 with | mk _ _ _ _ _ hall => exact hall
+      cases a1 with | mk _ _ _ _ _ _ hl => exact entityUIDLits_iff.mp ⟨_, hl⟩
     obtain ⟨uids, huids⟩ := mapM_entityUID?_all_lits hall
     have hany := actionInSet_any a2 huids hnd
     refine ⟨.binaryApp .mem t1 t2 (.bool .tt), ∅, ?_, rfl, fun _ => Iff.rfl⟩
@@ -2621,11 +2723,11 @@ theorem hasType_sound {decl syn : Bool} {x : Expr} {c : Capabilities} {env : Typ
     obtain ⟨t2, c2, h2, ht2, _⟩ := ih2 hwf
     have hnd := hwf.acts_keys_nodup
     obtain ⟨entry, hmc⟩ : ∃ e, MapContains uid₁ e acts := by
-      cases a1 with | mk _ _ _ e hmc _ => exact ⟨e, hmc⟩
+      cases a1 with | mk _ _ _ _ e hmc _ => exact ⟨e, hmc⟩
     have hc1 : acts.contains uid₁ = true := by
       simp [ActionSchema.contains, mapContains_find?_nodup hmc hnd]
     have hall : ∀ x ∈ xs, ∃ uid, x = .lit (.entityUID uid) := by
-      cases a1 with | mk _ _ _ _ _ hall => exact hall
+      cases a1 with | mk _ _ _ _ _ _ hl => exact entityUIDLits_iff.mp ⟨_, hl⟩
     obtain ⟨uids, huids⟩ := mapM_entityUID?_all_lits hall
     have hany : uids.any (fun u => acts.descendentOf uid₁ u) = false := by
       by_contra hne

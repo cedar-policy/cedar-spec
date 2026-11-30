@@ -40,14 +40,35 @@ inductive TyWf : CedarType → Prop where
   | ext : ∀ x, TyWf (.ext x)
   | set : ∀ t, TyWf t → TyWf (.set t)
   | record : ∀ (m : Map Attr QualifiedType), (m.toList.map Prod.fst).Nodup →
-      (∀ q ∈ m.toList.map Prod.snd, TyWfQ q) → TyWf (.record m)
+      TyWfFields m.toList → TyWf (.record m)
 
 /-- The qualified-type case of `TyWf`. -/
 inductive TyWfQ : QualifiedType → Prop where
   | required : ∀ t, TyWf t → TyWfQ (.required t)
   | optional : ∀ t, TyWf t → TyWfQ (.optional t)
+
+/-- Every field's type is well-formed. -/
+inductive TyWfFields : List (Attr × QualifiedType) → Prop where
+  | nil : TyWfFields []
+  | cons : ∀ a q fs, TyWfQ q → TyWfFields fs → TyWfFields ((a, q) :: fs)
 end
 
+theorem tyWfFields_iff {fs : List (Attr × QualifiedType)} :
+    TyWfFields fs ↔ ∀ q ∈ fs.map Prod.snd, TyWfQ q := by
+  constructor
+  · intro h
+    induction fs with
+    | nil => simp
+    | cons f fs ih =>
+      cases h with
+      | cons _ _ _ hq hfs =>
+        simp only [List.map_cons, List.mem_cons, forall_eq_or_imp]; exact ⟨hq, ih hfs⟩
+  · intro h
+    induction fs with
+    | nil => exact .nil
+    | cons f fs ih => exact .cons f.1 f.2 fs (h f.2 (by simp)) (ih fun y hy => h y (by simp_all))
+
+mutual
 /-- Every entity type in the type is declared (the declaredness part of `CedarType.WellFormed`). -/
 inductive TypeValid (env : TypeEnv) : CedarType → Prop where
   | bool : ∀ b, TypeValid env (.bool b)
@@ -56,19 +77,57 @@ inductive TypeValid (env : TypeEnv) : CedarType → Prop where
   | ext : ∀ x, TypeValid env (.ext x)
   | entity : ∀ ety, ValidEntityType ety env.ets env.acts → TypeValid env (.entity ety)
   | set : ∀ ty, TypeValid env ty → TypeValid env (.set ty)
-  | record : ∀ rts, (∀ p ∈ rts, TypeValid env p.2.getType) → TypeValid env (.record (Map.mk rts))
+  | record : ∀ rts, TypeValidFields env rts → TypeValid env (.record (Map.mk rts))
+
+/-- Every field's type is valid. -/
+inductive TypeValidFields (env : TypeEnv) : List (Attr × QualifiedType) → Prop where
+  | nil : TypeValidFields env []
+  | required : ∀ a t rts, TypeValid env t → TypeValidFields env rts →
+      TypeValidFields env ((a, .required t) :: rts)
+  | optional : ∀ a t rts, TypeValid env t → TypeValidFields env rts →
+      TypeValidFields env ((a, .optional t) :: rts)
+end
+
+theorem typeValidFields_iff {env : TypeEnv} {rts : List (Attr × QualifiedType)} :
+    TypeValidFields env rts ↔ ∀ p ∈ rts, TypeValid env p.2.getType := by
+  constructor
+  · intro h
+    induction rts with
+    | nil => simp
+    | cons p rts ih =>
+      cases h with
+      | required _ _ _ ht hr =>
+        simp only [List.mem_cons, forall_eq_or_imp]; exact ⟨ht, ih hr⟩
+      | optional _ _ _ ht hr =>
+        simp only [List.mem_cons, forall_eq_or_imp]; exact ⟨ht, ih hr⟩
+  · intro h
+    induction rts with
+    | nil => exact .nil
+    | cons p rts ih =>
+      have ht := h p (by simp)
+      have hr := ih fun y hy => h y (by simp [hy])
+      obtain ⟨a, q⟩ := p
+      cases q with
+      | required t => exact .required a t rts ht hr
+      | optional t => exact .optional a t rts ht hr
+
+/-- A tag type, when there is one, is well-formed and valid. -/
+inductive TagsWf (env : TypeEnv) : Option CedarType → Prop where
+  | none : TagsWf env none
+  | some : ∀ ty, TyWf ty → TypeValid env ty → TagsWf env (some ty)
+
+/-- Every entity type's attributes and tags are well-formed and valid. -/
+inductive EntitySchemaWf (env : TypeEnv) : List (EntityType × EntitySchemaEntry) → Prop where
+  | nil : EntitySchemaWf env []
+  | cons : ∀ ety e es, TyWf (.record e.attrs) → TypeValid env (.record e.attrs) →
+      TagsWf env e.tags? → EntitySchemaWf env es → EntitySchemaWf env ((ety, e) :: es)
 
 /-- The properties of a type environment on which `HasType` and `typeOf` agree. -/
 structure EnvAssumptions (env : TypeEnv) : Prop where
   ets_keys_nodup : (env.ets.toList.map Prod.fst).Nodup
   acts_keys_nodup : (env.acts.toList.map Prod.fst).Nodup
-  attrs_tyWf : ∀ {ety rty}, EntitySchema.attrs? env.ets ety = some rty → TyWf (.record rty)
-  tags_tyWf : ∀ {ety ty}, EntitySchema.tags? env.ets ety = some (some ty) → TyWf ty
+  ets_wf : EntitySchemaWf env env.ets.toList
   context_tyWf : TyWf (.record env.reqty.context)
-  attrs_typeValid :
-    ∀ {ety rty}, EntitySchema.attrs? env.ets ety = some rty → TypeValid env (.record rty)
-  tags_typeValid :
-    ∀ {ety ty}, EntitySchema.tags? env.ets ety = some (some ty) → TypeValid env ty
   reqty_valid :
     ValidEntityType env.reqty.principal env.ets env.acts ∧
     ValidEntityType env.reqty.resource env.ets env.acts ∧

@@ -59,7 +59,7 @@ theorem cedarType_wf_tyWf {env : TypeEnv} {ty : CedarType} :
   | .string_wf => .string
   | .entity_wf _ => .entity _
   | .set_wf h => .set _ (cedarType_wf_tyWf h)
-  | .record_wf h₁ h₂ => .record _ (map_wf_keys_nodup h₁) (fun q hq => by
+  | .record_wf h₁ h₂ => .record _ (map_wf_keys_nodup h₁) (tyWfFields_iff.mpr fun q hq => by
       obtain ⟨⟨a, q'⟩, hmem, rfl⟩ := List.mem_map.mp hq
       exact qualifiedType_wf_tyWfQ (h₂ a q' (Map.mem_toList_find? h₁ hmem)))
   | .ext_wf => .ext _
@@ -77,7 +77,7 @@ theorem cedarType_wf_typeValid {env : TypeEnv} {ty : CedarType} :
   | .string_wf => .string
   | .entity_wf h => .entity _ (entityType_wf_validEntityType h)
   | .set_wf h => .set _ (cedarType_wf_typeValid h)
-  | .record_wf (rty := ⟨rts⟩) h₁ h₂ => .record rts (fun p hp =>
+  | .record_wf (rty := ⟨rts⟩) h₁ h₂ => .record rts (typeValidFields_iff.mpr fun p hp =>
       qualifiedType_wf_typeValid (h₂ p.1 p.2 (Map.mem_toList_find? h₁ hp)))
   | .ext_wf => .ext _
 theorem qualifiedType_wf_typeValid {env : TypeEnv} {qty : QualifiedType} :
@@ -88,11 +88,11 @@ end
 
 /-- The empty record type satisfies both record invariants. -/
 private theorem empty_record_tyWf : TyWf (.record (Map.empty : RecordType)) :=
-  .record _ (by simp [Map.empty, Map.toList]) (by simp [Map.empty, Map.toList])
+  .record _ (by simp [Map.empty, Map.toList]) .nil
 
 private theorem empty_record_typeValid {env : TypeEnv} :
     TypeValid env (.record (Map.empty : RecordType)) :=
-  .record [] (by simp)
+  .record [] .nil
 
 /-- An entity entry in a well-formed environment: its attribute and tag types are well formed. -/
 private theorem entry_attrs_tags_wf {env : TypeEnv} (hwf : TypeEnv.WellFormed env)
@@ -131,40 +131,40 @@ private theorem reqty_entry {env : TypeEnv} (hwf : TypeEnv.WellFormed env) :
 
 /-- Cedar's well-formed type environments satisfy `EnvAssumptions`. -/
 theorem TypeEnv.WellFormed.envAssumptions {env : TypeEnv} (hwf : TypeEnv.WellFormed env) :
-    EnvAssumptions env where
-  ets_keys_nodup := map_wf_keys_nodup hwf.1.1
-  acts_keys_nodup := map_wf_keys_nodup hwf.2.1.1
-  attrs_tyWf := by
-    intro ety rty h
-    simp only [EntitySchema.attrs?, Option.map_eq_some_iff] at h
-    obtain ⟨entry, hf, rfl⟩ := h
-    rcases entry_attrs_tags_wf hwf hf with hw | he
-    · exact cedarType_wf_tyWf hw
-    · rw [he]; exact empty_record_tyWf
-  tags_tyWf := by
-    intro ety ty h
-    simp only [EntitySchema.tags?, Option.map_eq_some_iff] at h
-    obtain ⟨entry, hf, ht⟩ := h
-    exact cedarType_wf_tyWf (entry_tags_wf hwf hf ht)
-  context_tyWf := by
-    obtain ⟨_, _, _, _, hc⟩ := reqty_entry hwf
-    exact cedarType_wf_tyWf hc
-  attrs_typeValid := by
-    intro ety rty h
-    simp only [EntitySchema.attrs?, Option.map_eq_some_iff] at h
-    obtain ⟨entry, hf, rfl⟩ := h
-    rcases entry_attrs_tags_wf hwf hf with hw | he
-    · exact cedarType_wf_typeValid hw
-    · rw [he]; exact empty_record_typeValid
-  tags_typeValid := by
-    intro ety ty h
-    simp only [EntitySchema.tags?, Option.map_eq_some_iff] at h
-    obtain ⟨entry, hf, ht⟩ := h
-    exact cedarType_wf_typeValid (entry_tags_wf hwf hf ht)
-  reqty_valid := by
-    obtain ⟨entry, hf, hp, hr, hc⟩ := reqty_entry hwf
-    obtain ⟨e, he⟩ := mapContainsPairKey_of_mapContains (find?_mapContains hf)
-    exact ⟨entityType_wf_validEntityType hp, entityType_wf_validEntityType hr,
-      ValidEntityType.isAction _ _ _ _ _ he, cedarType_wf_typeValid hc⟩
+    EnvAssumptions env := .ofLookups
+  (ets_keys_nodup := map_wf_keys_nodup hwf.1.1)
+  (acts_keys_nodup := map_wf_keys_nodup hwf.2.1.1)
+  (attrs_tyWf := by
+      intro ety rty h
+      simp only [EntitySchema.attrs?, Option.map_eq_some_iff] at h
+      obtain ⟨entry, hf, rfl⟩ := h
+      rcases entry_attrs_tags_wf hwf hf with hw | he
+      · exact cedarType_wf_tyWf hw
+      · rw [he]; exact empty_record_tyWf)
+  (tags_tyWf := by
+      intro ety ty h
+      simp only [EntitySchema.tags?, Option.map_eq_some_iff] at h
+      obtain ⟨entry, hf, ht⟩ := h
+      exact cedarType_wf_tyWf (entry_tags_wf hwf hf ht))
+  (context_tyWf := by
+      obtain ⟨_, _, _, _, hc⟩ := reqty_entry hwf
+      exact cedarType_wf_tyWf hc)
+  (attrs_typeValid := by
+      intro ety rty h
+      simp only [EntitySchema.attrs?, Option.map_eq_some_iff] at h
+      obtain ⟨entry, hf, rfl⟩ := h
+      rcases entry_attrs_tags_wf hwf hf with hw | he
+      · exact cedarType_wf_typeValid hw
+      · rw [he]; exact empty_record_typeValid)
+  (tags_typeValid := by
+      intro ety ty h
+      simp only [EntitySchema.tags?, Option.map_eq_some_iff] at h
+      obtain ⟨entry, hf, ht⟩ := h
+      exact cedarType_wf_typeValid (entry_tags_wf hwf hf ht))
+  (reqty_valid := by
+      obtain ⟨entry, hf, hp, hr, hc⟩ := reqty_entry hwf
+      obtain ⟨e, he⟩ := mapContainsPairKey_of_mapContains (find?_mapContains hf)
+      exact ⟨entityType_wf_validEntityType hp, entityType_wf_validEntityType hr,
+        ValidEntityType.isAction _ _ _ _ _ he, cedarType_wf_typeValid hc⟩)
 
 end Cedar.Validation.Relational

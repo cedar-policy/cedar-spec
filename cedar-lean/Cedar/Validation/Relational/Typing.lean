@@ -379,12 +379,30 @@ inductive IsActionLitMem : Expr → Expr → ActionSchema → Prop where
     MapContains uid₁ entry acts →
     IsActionLitMem (.lit (.entityUID uid₁)) (.lit (.entityUID uid₂)) acts
 
+/-- The entity-literal expressions for a list of UIDs. -/
+inductive EntityUIDLits : List EntityUID → List Expr → Prop where
+  | nil : EntityUIDLits [] []
+  | cons : ∀ uid uids xs, EntityUIDLits uids xs →
+      EntityUIDLits (uid :: uids) (.lit (.entityUID uid) :: xs)
+
+theorem entityUIDLits_iff {xs : List Expr} :
+    (∃ uids, EntityUIDLits uids xs) ↔ ∀ x ∈ xs, ∃ uid, x = .lit (.entityUID uid) := by
+  constructor
+  · rintro ⟨_, h⟩; induction h <;> simp_all
+  · intro h
+    induction xs with
+    | nil => exact ⟨[], .nil⟩
+    | cons x xs ih =>
+      obtain ⟨uid, rfl⟩ := h x (by simp)
+      obtain ⟨uids, hs⟩ := ih fun y hy => h y (by simp [hy])
+      exact ⟨uid :: uids, .cons uid uids xs hs⟩
+
 /-- `x₁` is an action literal and `x₂` a set of entity literals: `typeOf` types `x₁ in x₂`
     using the action hierarchy. -/
 inductive IsActionLitMemSet : Expr → Expr → ActionSchema → Prop where
-  | mk : ∀ uid₁ xs acts entry,
+  | mk : ∀ uid₁ uids xs acts entry,
     MapContains uid₁ entry acts →
-    (∀ x, x ∈ xs → ∃ uid, x = .lit (.entityUID uid)) →
+    EntityUIDLits uids xs →
     IsActionLitMemSet (.lit (.entityUID uid₁)) (.set xs) acts
 
 /-! ## Record literals: key order
@@ -567,6 +585,7 @@ def isCedarIdent (s : String) : Bool :=
 def extHasAttrsParsed (a : Attr) (as : List Attr) : Bool :=
   as.isEmpty || (a :: as).all isCedarIdent
 
+mutual
 /-- The expression is one the parser can produce: distinct record keys, and identifier
     extended-`has` paths. -/
 inductive ParserImage : Expr → Prop where
@@ -583,10 +602,48 @@ inductive ParserImage : Expr → Prop where
   | hasAttr : ∀ a k, ParserImage a → ParserImage (.hasAttr a k)
   | extHasAttr : ∀ a k ks, extHasAttrsParsed k ks = true → ParserImage a →
       ParserImage (.extHasAttr a k ks)
-  | set : ∀ xs, (∀ x ∈ xs, ParserImage x) → ParserImage (.set xs)
-  | record : ∀ axs, (axs.map Prod.fst).Nodup → (∀ x ∈ axs.map Prod.snd, ParserImage x) →
+  | set : ∀ xs, ParserImageList xs → ParserImage (.set xs)
+  | record : ∀ axs, (axs.map Prod.fst).Nodup → ParserImageFields axs →
       ParserImage (.record axs)
-  | call : ∀ f xs, (∀ x ∈ xs, ParserImage x) → ParserImage (.call f xs)
+  | call : ∀ f xs, ParserImageList xs → ParserImage (.call f xs)
+
+/-- Every expression of the list is in the parser's image. -/
+inductive ParserImageList : List Expr → Prop where
+  | nil : ParserImageList []
+  | cons : ∀ x xs, ParserImage x → ParserImageList xs → ParserImageList (x :: xs)
+
+/-- Every field's expression is in the parser's image. -/
+inductive ParserImageFields : List (Attr × Expr) → Prop where
+  | nil : ParserImageFields []
+  | cons : ∀ a x axs, ParserImage x → ParserImageFields axs → ParserImageFields ((a, x) :: axs)
+end
+
+theorem parserImageList_iff {xs : List Expr} : ParserImageList xs ↔ ∀ x ∈ xs, ParserImage x := by
+  constructor
+  · intro h
+    induction xs with
+    | nil => simp
+    | cons x xs ih => cases h with | cons _ _ hx hxs => simp_all
+  · intro h
+    induction xs with
+    | nil => exact .nil
+    | cons x xs ih => exact .cons x xs (h x (by simp)) (ih fun y hy => h y (by simp [hy]))
+
+theorem parserImageFields_iff {axs : List (Attr × Expr)} :
+    ParserImageFields axs ↔ ∀ x ∈ axs.map Prod.snd, ParserImage x := by
+  constructor
+  · intro h
+    induction axs with
+    | nil => simp
+    | cons ax axs ih =>
+      cases h with
+      | cons _ _ _ hx hxs =>
+        simp only [List.map_cons, List.mem_cons, forall_eq_or_imp]; exact ⟨hx, ih hxs⟩
+  · intro h
+    induction axs with
+    | nil => exact .nil
+    | cons ax axs ih =>
+      exact .cons ax.1 ax.2 axs (h ax.2 (by simp)) (ih fun y hy => h y (by simp_all))
 
 /-! ## Strictness flags
 
@@ -1239,7 +1296,7 @@ inductive HasTypeExtCall (decl syn : Bool) : ExtFun → List Expr → Capabiliti
   /- `isInRange` takes an address and one or more ranges. The range types are chosen
      first (`IpAddrTypes`) and the ranges typed against them. -/
   | isInRange : ∀ a xs c env tys,
-    HasType decl syn a c env (.ext .ipAddr) oc100 → IpAddrTypes tys → HasTypeList decl syn xs c env (id tys) →
+    HasType decl syn a c env (.ext .ipAddr) oc100 → IpAddrTypes tys → HasTypeList decl syn xs c env tys →
     HasTypeExtCall decl syn .isInRange (a :: xs) c env (.bool .anyBool)
   | offset : ∀ a b c env,
     HasType decl syn a c env (.ext .datetime) oc101 → HasType decl syn b c env (.ext .duration) oc87 →

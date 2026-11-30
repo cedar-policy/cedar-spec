@@ -42,12 +42,6 @@ inductive ScopeExpr : Scope → Var → Expr → Prop where
   | isMem : ∀ ety uid v, ScopeExpr (.isMem ety uid) v
       (.and (.unaryApp (.is ety) (.var v)) (.binaryApp .mem (.var v) (.lit (.entityUID uid))))
 
-/-- The entity-literal expressions for a list of UIDs. -/
-inductive EntityUIDLits : List EntityUID → List Expr → Prop where
-  | nil : EntityUIDLits [] []
-  | cons : ∀ uid uids xs, EntityUIDLits uids xs →
-      EntityUIDLits (uid :: uids) (.lit (.entityUID uid) :: xs)
-
 /-- `ActionScope.toExpr`. -/
 inductive ActionScopeExpr : ActionScope → Expr → Prop where
   | scope : ∀ s x, ScopeExpr s .action x → ActionScopeExpr (.actionScope s) x

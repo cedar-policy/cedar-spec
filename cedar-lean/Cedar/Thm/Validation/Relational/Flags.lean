@@ -355,13 +355,13 @@ theorem HasType.parserImage {decl : Bool} {x : Expr} {c : Capabilities} {env : T
   | iteFf _ _ _ _ _ _ _ _ _ _ hdo ih₁ ih₃ => exact .ite _ _ _ ih₁ hdo.parserImage ih₃
   | andShort _ _ _ _ _ _ hdo ih => exact .and _ _ ih hdo.parserImage
   | orShort _ _ _ _ _ _ hdo ih => exact .or _ _ ih hdo.parserImage
-  | set _ _ _ _ _ _ _ _ _ _ ih ihs => exact .set _ (List.forall_mem_cons.mpr ⟨ih, ihs⟩)
+  | set _ _ _ _ _ _ _ _ _ _ ih ihs => exact .set _ (parserImageList_iff.mpr (List.forall_mem_cons.mpr ⟨ih, ihs⟩))
   | record _ _ _ _ _ ih =>
-    refine .record _ (ih.1 rfl) (fun x hx => ?_)
+    refine .record _ (ih.1 rfl) (parserImageFields_iff.mpr fun x hx => ?_)
     obtain ⟨ax, hax, rfl⟩ := List.mem_map.mp hx
     exact ih.2 ax hax
   | extHasAttr _ _ _ _ _ _ _ _ _ _ _ hx ih => exact .extHasAttr _ _ _ hx.parsed ih
-  | callExt _ _ _ _ _ _ ih => exact .call _ _ ih
+  | callExt _ _ _ _ _ _ ih => exact .call _ _ (parserImageList_iff.mpr ih)
   | sorted _ _ _ _ _ _ hsort _ ih =>
     exact ⟨fun _ => hsort.nodup_keys, fun ax hax => ih ax (hsort.perm.mem_iff.mpr hax)⟩
   | lax _ _ _ _ _ ih => exact ⟨fun h => (nomatch h), ih⟩
@@ -520,7 +520,7 @@ theorem HasType.strengthen {x : Expr} {c : Capabilities} {env : TypeEnv} {ty : C
       cases hk with
       | record _ hnd hk₁ =>
         exact .record _ _ _ _ (ih (entitiesDeclaredRecord_iff.mp hd₁) hnd
-          (fun ax hax => hk₁ ax.2 (List.mem_map_of_mem hax)))
+          (fun ax hax => parserImageFields_iff.mp hk₁ ax.2 (List.mem_map_of_mem hax)))
   | sorted _ _ _ _ _ _ hsort _ ih =>
     rename_i hd _ hk
     exact .sorted _ _ _ _ _ _ hsort (ih (fun ax hax => hd ax (hsort.perm.mem_iff.mp hax))
@@ -532,8 +532,8 @@ theorem HasType.strengthen {x : Expr} {c : Capabilities} {env : TypeEnv} {ty : C
   | _ =>
     intros
     (try cases ‹EntitiesDeclared _ _ _›); (try cases ‹ParserImage _›)
-    try simp only [List.forall_mem_cons, List.not_mem_nil, false_implies, implies_true,
-      and_true] at *
+    try simp only [parserImageList_iff, List.forall_mem_cons, List.not_mem_nil, false_implies,
+      implies_true, and_true] at *
     repeat (first | cases ‹_ ∧ _› | cases ‹EntitiesDeclaredList _ _ (_ :: _)›)
     apply_case_rule
     premises
