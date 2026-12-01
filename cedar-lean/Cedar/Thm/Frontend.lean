@@ -99,14 +99,7 @@ theorem policy_satisfied_agrees (cp : Cst.Policy) (ap : Spec.Policy)
   unfold Cst.satisfied Spec.satisfied
   rw [heq]
 
-/-- Under a successful translation, `extractScope?` succeeds, so the new scope
-    guard in `Cst.hasError` is a no-op and it reduces to the plain
-    evaluate-the-policy-expression check. -/
-theorem cst_hasError_eq_of_toPolicy {cp : Cst.Policy} {req : Request} {es : Entities} :
-    Cst.hasError cp req es =
-      (match cp.toExpr.evaluate req es with | .ok _ => false | .error _ => true) := by
-  rfl
-
+/-- `hasError` of cst and spec agree on a translated Policy. -/
 theorem policy_hasError_agrees (cp : Cst.Policy) (ap : Spec.Policy)
   (req : Request) (es : Entities) :
   cp.toPolicy? = some ap →
@@ -116,7 +109,10 @@ theorem policy_hasError_agrees (cp : Cst.Policy) (ap : Spec.Policy)
   have heq : cp.toExpr.evaluate req es = evaluate ap.toExpr req es :=
     (expr_to_expr_sound hae).symm.trans
       (policy_to_expr_sound cp ap cp.toExpr ae req es htrans rfl hae)
-  rw [cst_hasError_eq_of_toPolicy, heq]
+  have h1: Cst.hasError cp req es =
+      (match cp.toExpr.evaluate req es with | .ok _ => false | .error _ => true) := by
+    rfl
+  rw [h1, heq]
   rfl
 
 /-- Per-policy agreement of the error check. -/
