@@ -21,6 +21,7 @@ public import Cedar.Frontend.Cst
 public import Cedar.Frontend.Cst.Semantics
 public import Cedar.Frontend.Cst.ToAst
 public import Cedar.Thm.Data.List.Lemmas
+public import Cedar.Thm.Data.List.Canonical
 public import Cedar.Thm.Frontend.StringParsing
 import all Cedar.Data.Int64
 import all Cedar.Frontend.Cst.Authorizer
@@ -2059,69 +2060,84 @@ theorem Cst.Expr.toAttr?_consistent (e : Cst.Expr) :
                       simp [Cst.ExprOrSpecial.toValidAttr?, Option.bind_assoc]
 
 
-/-- Record-level bridge (evaluation equality): when `rInitsToMap? r = some map`,
-    evaluating the translated inits equals evaluating the CST record inits. -/
-theorem rInits_eval_eq (req : Request) (es : Entities) :
+/-- Key function the CST evaluator uses to sort record entries. -/
+@[expose] def recInitKeyed (ri : Cst.RecInit) : Attr × Cst.RecInit :=
+  ((ri.attr.toAttr?).getD "", ri)
+
+/-- A translated record relates entrywise to the keyed CST entries: same keys,
+    and each AST value is the translation of the CST value. -/
+theorem rInitsToMap?_forallᵥ :
     ∀ (r : List Cst.RecInit) (map : List (Attr × Expr)),
       Cst.rInitsToMap? r = some map →
-      (∀ ri ∈ r, ∀ ax, ri.value.toAExpr? = some ax →
-        evaluate ax req es = ri.value.evaluate req es) →
-      map.mapM (fun x => bindAttr x.fst (evaluate x.snd req es)) =
-      r.mapM (fun ri =>
-        match ri.attr.toAttr? with
-        | none => Except.error (Error.cstError CstError.stringError)
-        | some attr => do let val ← ri.value.evaluate req es; .ok (attr, val)) := by
+      (r.all (·.attr.toAttr?.isSome)) = true ∧
+      List.Forallᵥ (fun ax ri => ri.value.toAExpr? = some ax) map (r.map recInitKeyed) := by
   intro r
   induction r with
   | nil =>
-    intro map hmap _
+    intro map hmap
     simp [Cst.rInitsToMap?] at hmap
     subst hmap
-    simp [List.mapM_nil]
+    simp [List.forallᵥ_def]
   | cons ri rs ih =>
-    intro map hmap hperElt
+    intro map hmap
     simp [Cst.rInitsToMap?, Option.bind_eq_some_iff] at hmap
     obtain ⟨attr_eos, hattr_eos, attr, hattr, vexpr, hvexpr, rest, hrest, hmapeq⟩ := hmap
     subst hmapeq
     have hkey : ri.attr.toAttr? = some attr := by
       rw [Cst.Expr.toAttr?_consistent, hattr_eos]; simpa using hattr
-    have hhd_eq : evaluate vexpr req es = ri.value.evaluate req es :=
-      hperElt ri List.mem_cons_self vexpr hvexpr
-    have htl_perElt : ∀ x ∈ rs, ∀ ax, x.value.toAExpr? = some ax →
-        evaluate ax req es = x.value.evaluate req es := fun x hx ax hax =>
-      hperElt x (List.mem_cons_of_mem _ hx) ax hax
-    have ih' := ih rest hrest htl_perElt
-    have hhead : bindAttr attr (evaluate vexpr req es)
-        = (do let val ← ri.value.evaluate req es; Except.ok (attr, val)) := by
-      rw [hhd_eq]; simp [bindAttr, bind, Except.bind, pure, Except.pure]
-    simp only [List.mapM_cons, hkey]
-    rw [hhead, ih']
+    obtain ⟨hall, hfv⟩ := ih rest hrest
+    refine ⟨by simp_all, ?_⟩
+    simp only [List.forallᵥ_def, List.map_cons] at hfv ⊢
+    exact List.Forall₂.cons ⟨by simp [recInitKeyed, hkey], hvexpr⟩ hfv
 
-/-- Evaluate-level record bridge (evaluation equality): the translated AST record
-    `Expr.record map` evaluates as the CST record does. -/
+/-- Entrywise evaluation agreement lifts to the `mapM` building record values. -/
+theorem mapM_bindAttr_eq_of_forallᵥ {req : Request} {es : Entities} :
+    ∀ (xs : List (Attr × Expr)) (ys : List (Attr × Cst.RecInit)),
+      List.Forallᵥ (fun ax ri => ri.value.toAExpr? = some ax) xs ys →
+      (∀ y ∈ ys, ∀ ax, y.2.value.toAExpr? = some ax → evaluate ax req es = y.2.value.evaluate req es) →
+      xs.mapM (fun x => bindAttr x.fst (evaluate x.snd req es)) =
+      ys.mapM (fun y => do let val ← y.2.value.evaluate req es; .ok (y.1, val)) := by
+  intro xs ys hfv hperElt
+  simp only [List.forallᵥ_def] at hfv
+  induction hfv with
+  | nil => simp
+  | @cons x y xs' ys' hhd _ ih =>
+    obtain ⟨hk, hv⟩ := hhd
+    have hhd_eq := hperElt y List.mem_cons_self x.2 hv
+    have ih' := ih (fun y' hy' => hperElt y' (List.mem_cons_of_mem _ hy'))
+    simp only [List.mapM_cons, ih', hhd_eq, hk]
+    simp [bindAttr, bind, Except.bind, pure, Except.pure]
+
+/-- Evaluate-level record bridge (evaluation equality): the translated AST record,
+    whose entries are sorted by key, evaluates as the CST record does. -/
 theorem rInits_record_eval_eq (req : Request) (es : Entities)
     (r : List Cst.RecInit) (map : List (Attr × Expr))
     (hmap : Cst.rInitsToMap? r = some map)
     (hperElt : ∀ ri ∈ r, ∀ ax, ri.value.toAExpr? = some ax →
         evaluate ax req es = ri.value.evaluate req es) :
-    evaluate (Expr.record map) req es = (Cst.Primary.rInits r).evaluate req es := by
-  have hbridge := rInits_eval_eq req es r map hmap hperElt
-  have hAST : evaluate (Expr.record map) req es =
-      (map.mapM (fun x => bindAttr x.fst (evaluate x.snd req es))) >>=
+    evaluate (Expr.record (map.canonicalize Prod.fst)) req es = (Cst.Primary.rInits r).evaluate req es := by
+  obtain ⟨hall, hfv⟩ := rInitsToMap?_forallᵥ r map hmap
+  have hfv' := List.canonicalize_preserves_forallᵥ _ _ _ hfv
+  have hmem : ∀ y ∈ (r.map recInitKeyed).canonicalize Prod.fst, y.2 ∈ r := by
+    intro y hy
+    have := List.mem_of_mem_canonicalize hy
+    simp only [List.mem_map, recInitKeyed] at this
+    obtain ⟨ri, hri, rfl⟩ := this
+    exact hri
+  have hbridge := mapM_bindAttr_eq_of_forallᵥ _ _ hfv'
+    (fun y hy ax hax => hperElt y.2 (hmem y hy) ax hax)
+  have hAST : evaluate (Expr.record (map.canonicalize Prod.fst)) req es =
+      ((map.canonicalize Prod.fst).mapM (fun x => bindAttr x.fst (evaluate x.snd req es))) >>=
       fun avs => Except.ok (Value.record (Map.make avs)) := by
     simp only [evaluate, List.mapM₂_eq_mapM (fun x => bindAttr x.fst (evaluate x.snd req es))]
   have hCST : (Cst.Primary.rInits r).evaluate req es =
-      (r.mapM (fun ri =>
-        match ri.attr.toAttr? with
-        | none => Except.error (Error.cstError CstError.stringError)
-        | some attr => do let val ← ri.value.evaluate req es; Except.ok (attr, val))) >>=
+      (((r.map recInitKeyed).canonicalize Prod.fst).mapM
+        (fun y => do let val ← y.2.value.evaluate req es; Except.ok (y.1, val))) >>=
       fun avs => Except.ok (Value.record (Map.make avs)) := by
-    simp only [Cst.Primary.evaluate]
+    simp only [Cst.Primary.evaluate, hall, ite_true]
     congr 1
-    exact List.mapM₁_eq_mapM (fun ri : Cst.RecInit =>
-      match ri.attr.toAttr? with
-      | none => Except.error (Error.cstError CstError.stringError)
-      | some attr => do let val ← ri.value.evaluate req es; Except.ok (attr, val)) r
+    exact List.mapM₁_eq_mapM (fun y : Attr × Cst.RecInit =>
+      do let val ← y.2.value.evaluate req es; Except.ok (y.1, val)) _
   rw [hAST, hCST, hbridge]
 
 /-- Lifting a CST expr to a `Relation` and translating round-trips. -/

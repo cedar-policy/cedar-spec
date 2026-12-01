@@ -282,8 +282,9 @@ public def Primary.toExprOrSpecial? (e : Primary) : Option ExprOrSpecial :=
     some (.expr (.set aes))
   | .rInits r => do
     let map ← rInitsToMap? r
-    -- Like Rust's `ExprBuilder::record`, reject duplicate keys.
-    if (map.map Prod.fst).Nodup then some (.expr (.record map)) else none
+    -- Like Rust's `ExprBuilder::record`, reject duplicate keys and sort the
+    -- entries by key (Rust stores them in a `BTreeMap`).
+    if (map.map Prod.fst).Nodup then some (.expr (.record (map.canonicalize Prod.fst))) else none
 termination_by (sizeOf e, 0)
 decreasing_by
   all_goals simp_wf

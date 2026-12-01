@@ -79,7 +79,8 @@ mutual
   - An `.expr` recursively evaluates.
   - For a `.ref`, the type and name of the entity referenced are extracted, resulting in an
   entity UID value.
-  - A literal record `.rInits` has its values evaluatred, resulting in a value record.
+  - A literal record `.rInits` has its values evaluated in key order (as in Rust), resulting in
+  a value record.
   - Slots `.slot` are not supported.
 -/
 public def Primary.evaluate (e : Primary) (req : Spec.Request) (es : Spec.Entities) : Spec.Result Spec.Value :=
@@ -112,20 +113,26 @@ public def Primary.evaluate (e : Primary) (req : Spec.Request) (es : Spec.Entiti
       | some etype => .ok (.prim (.entityUID { ty := etype, eid := eid' }))
       | none       => .error (.cstError .unsupportedError)
     | .ref _ _ => .error (.cstError .unsupportedError)
-  | .rInits r => do
-    let avs ← r.mapM₁ (fun ⟨ri, hmem⟩ =>
-      have : sizeOf ri.value < 1 + sizeOf r := by
-        have h1 := List.sizeOf_lt_of_mem hmem
-        obtain ⟨k, v⟩ := ri
-        simp only [RecInit.mk.sizeOf_spec] at h1
-        show sizeOf v < 1 + sizeOf r
-        omega
-      match ri.attr.toAttr? with
-      | none => .error (.cstError .stringError)
-      | some attr => do
+  | .rInits r =>
+    if r.all (·.attr.toAttr?.isSome) then do
+      -- Like Rust, evaluate the entries in key order.
+      let sorted := (r.map fun ri => ((ri.attr.toAttr?).getD "", ri)).canonicalize Prod.fst
+      let avs ← sorted.mapM₁ (fun ⟨(attr, ri), hmem⟩ =>
+        have : sizeOf ri.value < 1 + sizeOf r := by
+          have hm := List.mem_of_mem_canonicalize hmem
+          simp only [List.mem_map] at hm
+          obtain ⟨ri', hri', heq⟩ := hm
+          injection heq with _ heq; subst heq
+          have h1 := List.sizeOf_lt_of_mem hri'
+          obtain ⟨k, v⟩ := ri'
+          simp only [RecInit.mk.sizeOf_spec] at h1
+          show sizeOf v < 1 + sizeOf r
+          omega
+        do
           let val ← ri.value.evaluate req es
           .ok (attr, val))
-    .ok (.record (Map.make avs))
+      .ok (.record (Map.make avs))
+    else .error (.cstError .stringError)
   | .slot _ => .error (.cstError .unsupportedError)
 termination_by sizeOf e
 

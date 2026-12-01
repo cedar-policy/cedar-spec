@@ -355,7 +355,8 @@ theorem Cst.Primary.collect_complete {e : Cst.Primary} {req : Request} {es : Ent
       simp only [rInitsToMap?_keys hmap] at hdup
       by_contra hc
       simp [hc, noCstError_singleton, Error.isCstError] at hdup
-    refine ⟨.expr (.record map), .record map, ?_, by simp [ExprOrSpecial.toExpr?]⟩
+    refine ⟨.expr (.record (map.canonicalize Prod.fst)), .record (map.canonicalize Prod.fst), ?_,
+      by simp [ExprOrSpecial.toExpr?]⟩
     simp [Cst.Primary.toExprOrSpecial?, hmap, hnodup]
   | .slot _ =>
     unfold Cst.Primary.collectErrors at h
