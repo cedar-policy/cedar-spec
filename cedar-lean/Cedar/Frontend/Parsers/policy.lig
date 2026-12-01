@@ -94,6 +94,7 @@ def stripStringQuotes (value : String) : String :=
   | "="                                             => { Tok.SINGLE_EQ }
   eof => { Tok.EOF }
 }
+%option module_prefix Cedar.Frontend.Parsers
 %option compress_tables
 %option parseStr
 %start policies

@@ -15,8 +15,11 @@ To build code and proofs from the command line:
 ```shell
 cd cedar-lean
 lake update
+lake build parsers
 lake build Cedar
 ```
+
+`lake build parsers` generates the policy lexer, parser and their proofs (`Cedar/Frontend/Parsers/Policy{Lexer,Parser,Verified}.lean`) from `Cedar/Frontend/Parsers/policy.lig` with LeanParserGenerator. These files are not committed. Run it once after cloning, before building; later builds regenerate them when `policy.lig` or the LeanParserGenerator version changes.
 
 To run the unit tests:
 
