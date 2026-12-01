@@ -22,6 +22,7 @@ public import Cedar.SymCC.Decoder
 public import Cedar.SymCC.Encoder
 public import Cedar.SymCC.SatUnsat
 public import Cedar.SymCC.Solver
+public import Cedar.SymCC.TypedCompiler
 public import Cedar.SymCC.Verifier
 public import Cedar.Validation.Validator
 
