@@ -23,6 +23,7 @@ import all Cedar.Frontend.Cst.Common
 import all Cedar.Frontend.Cst.ErrorCollectingSemantics
 import all Cedar.Frontend.Cst.ToAst
 import all Cedar.Frontend.Cst.Semantics
+import all Cedar.Frontend.StringParsing
 
 public section
 
@@ -291,15 +292,18 @@ theorem rInitsToMap?_keys {r : List Cst.RecInit} {map : List (Attr × Expr)} :
       rw [Cedar.Thm.Cst.Expr.toAttr?_consistent, heos]; simpa using hattr
     simp [List.mapM_cons, hkey, ih hrest]
 
-/-- `toUnreservedString?` succeeds only on an (unreserved) `.idIdent`. -/
-theorem toUnreservedString?_some {i : Cst.Ident} {s : String}
-    (h : Ident.toUnreservedString? i = some s) : ∃ hk, i = .idIdent s hk := by
+/-- An identifier that names a built-in or extension method is a plain `.idIdent`. -/
+theorem method_ident_idIdent {i : Cst.Ident} {m : String}
+    (h : Ident.toUnrestrictedString? i = some m)
+    (hm : m.toCedarMethodOp?.isSome ∨ m.toCedarExtMethod?.isSome) :
+    ∃ hk, i = .idIdent m hk := by
   cases i
   case idIdent s' hk' =>
-    simp only [Ident.toUnreservedString?] at h
-    have hs' : s' = s := Cst.toUnreservedCedarId_some_eq h
+    have hs' : m = s' := Cedar.Thm.Cst.Ident.toUnrestrictedString?_eq_toString h
     subst hs'; exact ⟨hk', rfl⟩
-  all_goals simp [Ident.toUnreservedString?] at h
+  all_goals
+    simp only [Ident.toUnrestrictedString?, reduceCtorEq, Option.some.injEq] at h
+    try (subst h; simp [String.toCedarMethodOp?, String.toCedarExtMethod?] at hm)
 
 /-- Prepending a field accessor reduces through `memberAuxB`'s attribute branch
     as long as the remaining accessors don't begin with a call. -/
@@ -460,14 +464,13 @@ theorem Cst.Member.collectAccessors_complete
     simp [Error.isCstError] at h
   | .field i :: .call args :: rest =>
     unfold Cst.Member.collectAccessors at h
-    cases hi : Ident.toUnreservedString? i with
+    cases hi : Ident.toUnrestrictedString? i with
     | none =>
       simp only [hi] at h
       obtain ⟨hab, _⟩ := (noCstError_union _ _).mpr h
       obtain ⟨hs, _⟩ := (noCstError_union _ _).mpr hab
       rw [noCstError_singleton] at hs; simp [Error.isCstError] at hs
     | some m =>
-      have ⟨hk, hii⟩ := toUnreservedString?_some hi
       cases hop : m.toCedarMethodOp? with
       | none =>
         cases hx : m.toCedarExtMethod? with
@@ -487,6 +490,7 @@ theorem Cst.Member.collectAccessors_complete
             simp [Cst.Expr.toAExpr?, ea, fa]
           obtain ⟨xs, hxs⟩ := list_toAExpr_complete args hxsA
           obtain ⟨rest_ast, hrest_ast, hnc, hmemb⟩ := Cst.Member.collectAccessors_complete _ rest hrst
+          have ⟨hk, hii⟩ := method_ident_idIdent hi (by simp [hx])
           subst hii
           refine ⟨.field (.idIdent m hk) :: .call xs :: rest_ast, ?_, by simp, ?_⟩
           · rw [List.mapM_cons, List.mapM_cons]
@@ -508,6 +512,7 @@ theorem Cst.Member.collectAccessors_complete
               simp [Cst.Expr.toAExpr?, ea, fa]
             obtain ⟨a, ha⟩ := Option.isSome_iff_exists.mp hargA
             obtain ⟨rest_ast, hrest_ast, hnc, hmemb⟩ := Cst.Member.collectAccessors_complete _ rest hrst
+            have ⟨hk, hii⟩ := method_ident_idIdent hi (by simp [hop])
             subst hii
             refine ⟨.field (.idIdent m hk) :: .call [a] :: rest_ast, ?_, by simp, ?_⟩
             · rw [List.mapM_cons, List.mapM_cons]
@@ -531,6 +536,7 @@ theorem Cst.Member.collectAccessors_complete
             simp only [hi, hop, List.isEmpty_nil, ite_true] at h
             obtain ⟨_, hrst⟩ := (noCstError_union _ _).mpr h
             obtain ⟨rest_ast, hrest_ast, hnc, hmemb⟩ := Cst.Member.collectAccessors_complete _ rest hrst
+            have ⟨hk, hii⟩ := method_ident_idIdent hi (by simp [hop])
             subst hii
             refine ⟨.field (.idIdent m hk) :: .call [] :: rest_ast, ?_, by simp, ?_⟩
             · rw [List.mapM_cons, List.mapM_cons]
@@ -545,19 +551,19 @@ theorem Cst.Member.collectAccessors_complete
             rw [noCstError_singleton] at hs; simp [Error.isCstError] at hs
   | .field i :: [] =>
     unfold Cst.Member.collectAccessors at h
-    cases hi : Ident.toUnreservedString? i with
+    cases hi : Ident.toUnrestrictedString? i with
     | none =>
       simp only [hi] at h
       obtain ⟨hs, _⟩ := (noCstError_union _ _).mpr h
       rw [noCstError_singleton] at hs; simp [Error.isCstError] at hs
     | some attr =>
-      have ⟨hk, hii⟩ := toUnreservedString?_some hi; subst hii
-      refine ⟨[.field (.idIdent attr hk)], ?_, by simp, ?_⟩
+      have hts := Cedar.Thm.Cst.Ident.toUnrestrictedString?_eq_toString hi
+      refine ⟨[.field i], ?_, by simp, ?_⟩
       · simp [List.mapM_cons, Cst.MemAccess.toAstAccessor?, hi]
-      · intro he; exact ⟨Expr.getAttr he attr, by simp [memberAuxB, Ident.toString]⟩
+      · intro he; exact ⟨Expr.getAttr he attr, by simp [memberAuxB, hts]⟩
   | .field i :: .field i2 :: rest =>
     unfold Cst.Member.collectAccessors at h
-    cases hi : Ident.toUnreservedString? i with
+    cases hi : Ident.toUnrestrictedString? i with
     | none =>
       simp only [hi] at h
       obtain ⟨hs, _⟩ := (noCstError_union _ _).mpr h
@@ -567,15 +573,15 @@ theorem Cst.Member.collectAccessors_complete
       obtain ⟨_, hrst⟩ := (noCstError_union _ _).mpr h
       obtain ⟨rest_ast, hrest_ast, hnc, hmemb⟩ :=
         Cst.Member.collectAccessors_complete _ (.field i2 :: rest) hrst
-      have ⟨hk, hii⟩ := toUnreservedString?_some hi; subst hii
-      refine ⟨.field (.idIdent attr hk) :: rest_ast, ?_, by simp, ?_⟩
+      have hts := Cedar.Thm.Cst.Ident.toUnrestrictedString?_eq_toString hi
+      refine ⟨.field i :: rest_ast, ?_, by simp, ?_⟩
       · rw [List.mapM_cons]; simp [Cst.MemAccess.toAstAccessor?, hi, hrest_ast]
       · intro he
         obtain ⟨r, hr⟩ := hmemb (Expr.getAttr he attr)
-        exact ⟨r, by rw [memberAuxB_field_cons _ rest_ast he hnc]; simpa [Ident.toString] using hr⟩
+        exact ⟨r, by rw [memberAuxB_field_cons _ rest_ast he hnc]; simpa [← hts] using hr⟩
   | .field i :: .index ex :: rest =>
     unfold Cst.Member.collectAccessors at h
-    cases hi : Ident.toUnreservedString? i with
+    cases hi : Ident.toUnrestrictedString? i with
     | none =>
       simp only [hi] at h
       obtain ⟨hs, _⟩ := (noCstError_union _ _).mpr h
@@ -585,12 +591,12 @@ theorem Cst.Member.collectAccessors_complete
       obtain ⟨_, hrst⟩ := (noCstError_union _ _).mpr h
       obtain ⟨rest_ast, hrest_ast, hnc, hmemb⟩ :=
         Cst.Member.collectAccessors_complete _ (.index ex :: rest) hrst
-      have ⟨hk, hii⟩ := toUnreservedString?_some hi; subst hii
-      refine ⟨.field (.idIdent attr hk) :: rest_ast, ?_, by simp, ?_⟩
+      have hts := Cedar.Thm.Cst.Ident.toUnrestrictedString?_eq_toString hi
+      refine ⟨.field i :: rest_ast, ?_, by simp, ?_⟩
       · rw [List.mapM_cons]; simp [Cst.MemAccess.toAstAccessor?, hi, hrest_ast]
       · intro he
         obtain ⟨r, hr⟩ := hmemb (Expr.getAttr he attr)
-        exact ⟨r, by rw [memberAuxB_field_cons _ rest_ast he hnc]; simpa [Ident.toString] using hr⟩
+        exact ⟨r, by rw [memberAuxB_field_cons _ rest_ast he hnc]; simpa [← hts] using hr⟩
   | .index ex :: rest =>
     unfold Cst.Member.collectAccessors at h
     cases hex : Expr.toUnescapedStringLiteral? ex with

@@ -190,7 +190,7 @@ public def Member.collectAccessors
   | [] => (∅, head)
   | .field i :: .call args :: rest =>
       let argErrs := (collectExprList args req es).1
-      match Ident.toUnreservedString? i with
+      match Ident.toUnrestrictedString? i with
       | none =>
           (Set.singleton (Error.cstError .stringError) ∪ argErrs ∪ (Member.collectAccessors none rest req es).1, none)
       | some m =>
@@ -232,7 +232,7 @@ public def Member.collectAccessors
               | none =>
                   (Set.singleton (Error.cstError .unsupportedError) ∪ argErrs ∪ (Member.collectAccessors none rest req es).1, none)
   | .field i :: rest =>
-      match Ident.toUnreservedString? i with
+      match Ident.toUnrestrictedString? i with
       | none =>
           (Set.singleton (Error.cstError .stringError) ∪ (Member.collectAccessors none rest req es).1, none)
       | some attr =>

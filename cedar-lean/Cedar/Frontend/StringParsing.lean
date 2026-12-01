@@ -62,9 +62,6 @@ where
   String.ofList (Nat.toHexChars n)
 
 
-public def String.toUnreservedCedarId? (s : String) : Option String :=
-  if s ∈ Cedar.Frontend.Cst.keywords ∨ s = Cedar.Frontend.Cst.reservedId then none else some s
-
 /-- Extension functions that Rust calls in function style, `f(args)`. -/
 public def String.toCedarExtFunction? : String → Option Cedar.Spec.ExtFun
   | "decimal" => some .decimal
@@ -109,53 +106,93 @@ public def String.toCedarMethodOp? : String → Option (Cedar.Spec.BinaryOp ⊕ 
 namespace Cedar.Frontend.Cst
 
 /-- Parse a `\u{...}` unicode escape body from `cs` (the characters *after* the
-    opening `{`). On success, returns the decoded character together with the
-    characters remaining *after* the closing `}`. Returns `none` if the escape
-    is malformed (missing `}`, empty/overlong digit run, invalid hex digit,
+    opening `{`), like Rust's `unicode_escape`. On success, returns the decoded
+    character together with the characters remaining *after* the closing `}`.
+    The body is one or more hex digits, optionally separated by underscores but
+    not starting with one. Returns `none` if the escape is malformed (missing `}`,
+    empty body, leading underscore, invalid character, more than 6 hex digits,
     codepoint out of range, or surrogate codepoint). -/
 def parseUnicodeEscape? (cs : List Char) :
     Option (Char × { remaining : List Char // remaining.length < cs.length }) :=
-  let digits := cs.takeWhile (· ≠ '}')
-  let afterBrace := cs.drop digits.length
+  let body := cs.takeWhile (· ≠ '}')
+  let afterBrace := cs.drop body.length
   match hab : afterBrace with
   | '}' :: remaining => do
-    if digits.isEmpty ∨ digits.length > 6 then none else do
+    let digits := body.filter (· ≠ '_')
+    if body.head? = some '_' ∨ digits.isEmpty ∨ digits.length > 6 then none else do
     let codepoint ← digits.foldlM (fun acc d => do
       let v ← d.asHexNat.toOption
       some (acc * 16 + v)) 0
     if codepoint > 0x10FFFF ∨ (0xD800 ≤ codepoint ∧ codepoint ≤ 0xDFFF) then none
     have hlt : remaining.length < cs.length := by
-      have hdig : digits.length ≤ cs.length :=
+      have hdig : body.length ≤ cs.length :=
         List.IsPrefix.length_le (List.takeWhile_prefix _)
-      have hlen : afterBrace.length = cs.length - digits.length := by
+      have hlen : afterBrace.length = cs.length - body.length := by
         simp [afterBrace, List.length_drop]
       have hrem : remaining.length + 1 = afterBrace.length := by simp [hab]
       omega
     some (Char.ofNat codepoint, ⟨remaining, hlt⟩)
   | _ => none
 
+/-- Parse a `\xHH` escape body from `cs` (the characters after `x`), like Rust's
+    `hex_escape` for strings: exactly two hex digits denoting an ASCII character. -/
+def parseHexEscape? (cs : List Char) :
+    Option (Char × { remaining : List Char // remaining.length < cs.length }) :=
+  match cs with
+  | hi :: lo :: remaining => do
+    let h ← hi.asHexNat.toOption
+    let l ← lo.asHexNat.toOption
+    let v := h * 16 + l
+    if v < 0x80 then some (Char.ofNat v, ⟨remaining, by simp; omega⟩) else none
+  | _ => none
+
+/-- Whitespace skipped after a line continuation (a backslash followed by a
+    newline), like Rust's `skip_ascii_whitespace`. -/
+def isContinuationWhitespace (c : Char) : Bool :=
+  c == ' ' || c == '\t' || c == '\n' || c == '\r'
+
+/-- Parse one escape sequence from `cs` (the characters after a backslash), like
+    Rust's `unescape_str`. Returns the decoded character (`none` for a line
+    continuation, which produces no character) and the remaining characters. -/
+def parseEscape? (cs : List Char) :
+    Option (Option Char × { remaining : List Char // remaining.length < cs.length }) :=
+  match cs with
+  | '\n'  :: rest =>
+    some (none, ⟨rest.dropWhile isContinuationWhitespace,
+      Nat.lt_of_le_of_lt (List.dropWhile_suffix _).length_le (by simp)⟩)
+  | 'n'  :: rest => some (some '\n', ⟨rest, by simp⟩)
+  | 'r'  :: rest => some (some '\r', ⟨rest, by simp⟩)
+  | 't'  :: rest => some (some '\t', ⟨rest, by simp⟩)
+  | '0'  :: rest => some (some '\x00', ⟨rest, by simp⟩)
+  | '\\' :: rest => some (some '\\', ⟨rest, by simp⟩)
+  | '"'  :: rest => some (some '"', ⟨rest, by simp⟩)
+  | '\'' :: rest => some (some '\'', ⟨rest, by simp⟩)
+  | 'x'  :: rest => do
+    let (c, ⟨remaining, h⟩) ← parseHexEscape? rest
+    some (some c, ⟨remaining, by simp; omega⟩)
+  | 'u' :: '{' :: rest => do
+    let (c, ⟨remaining, h⟩) ← parseUnicodeEscape? rest
+    some (some c, ⟨remaining, by simp; omega⟩)
+  | _ => none
+
+/-- The pattern element for an unescaped character. Like Rust's `to_pattern`, any
+    `*` produced by unescaping is a wildcard; only `\*` denotes a literal star. -/
+def patternElem (c : Char) : Spec.PatElem :=
+  if c = '*' then .star else .justChar c
+
 def toPatternAux (input : List Char) : Option Spec.Pattern :=
   match input with
   | [] => some []
-  | '\\' :: '*'  :: cs => do let tail ← toPatternAux cs; some (.justChar '*' :: tail)
-  | '\\' :: '\\' :: cs => do let tail ← toPatternAux cs; some (.justChar '\\' :: tail)
-  | '\\' :: 'n'  :: cs => do let tail ← toPatternAux cs; some (.justChar '\n' :: tail)
-  | '\\' :: 'r'  :: cs => do let tail ← toPatternAux cs; some (.justChar '\r' :: tail)
-  | '\\' :: 't'  :: cs => do let tail ← toPatternAux cs; some (.justChar '\t' :: tail)
-  | '\\' :: '0'  :: cs => do let tail ← toPatternAux cs; some (.justChar '\x00' :: tail)
-  | '\\' :: '"'  :: cs => do let tail ← toPatternAux cs; some (.justChar '"' :: tail)
-  | '\\' :: '\'' :: cs => do let tail ← toPatternAux cs; some (.justChar '\'' :: tail)
-  | '\\' :: 'u'  :: '{' :: cs =>
-    match parseUnicodeEscape? cs with
+  | '\\' :: '*' :: cs => do let tail ← toPatternAux cs; some (.justChar '*' :: tail)
+  | '\\' :: cs =>
+    match parseEscape? cs with
     | some (c, remaining) => do
       let tail ← toPatternAux remaining.val
-      some (.justChar c :: tail)
+      some ((c.map patternElem).toList ++ tail)
     | none => none
-  | '\\' :: _ => none
   -- Like Rust's `unescape_str`, reject an unescaped `"` or carriage return.
   | '"' :: _ | '\r' :: _ => none
-  | '*' :: cs => do let tail ← toPatternAux cs; some (.star :: tail)
-  | c :: cs => do let tail ← toPatternAux cs; some (.justChar c :: tail)
+  | c :: cs => do let tail ← toPatternAux cs; some (patternElem c :: tail)
 termination_by input.length
 decreasing_by
   all_goals simp_wf
@@ -170,20 +207,12 @@ public def toPattern? (s : String) : Option Spec.Pattern :=
 def unescapeAux (input : List Char) : Option (List Char) :=
   match input with
   | [] => some []
-  | '\\' :: 'n'  :: cs => do let tail ← unescapeAux cs; some ('\n' :: tail)
-  | '\\' :: 'r'  :: cs => do let tail ← unescapeAux cs; some ('\r' :: tail)
-  | '\\' :: 't'  :: cs => do let tail ← unescapeAux cs; some ('\t' :: tail)
-  | '\\' :: '0'  :: cs => do let tail ← unescapeAux cs; some ('\x00' :: tail)
-  | '\\' :: '\\' :: cs => do let tail ← unescapeAux cs; some ('\\' :: tail)
-  | '\\' :: '"'  :: cs => do let tail ← unescapeAux cs; some ('"' :: tail)
-  | '\\' :: '\'' :: cs => do let tail ← unescapeAux cs; some ('\'' :: tail)
-  | '\\' :: 'u'  :: '{' :: cs =>
-    match parseUnicodeEscape? cs with
+  | '\\' :: cs =>
+    match parseEscape? cs with
     | some (c, remaining) => do
       let tail ← unescapeAux remaining.val
-      some (c :: tail)
+      some (c.toList ++ tail)
     | none => none
-  | '\\' :: _ => none
   -- Like Rust's `unescape_str`, reject an unescaped `"` or carriage return.
   | '"' :: _ | '\r' :: _ => none
   | c :: cs => do

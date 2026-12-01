@@ -171,7 +171,7 @@ public def Member.evalAccessors (head : Spec.Value) (accs : List MemAccess)
   | [] => .ok head
   -- Method call `recv.m(args)`: a field naming the method, then its arguments.
   | .field i :: .call args :: rest =>
-    match Ident.toUnreservedString? i with
+    match Ident.toUnrestrictedString? i with
     | none => .error (.cstError .stringError)
     | some m => match m.toCedarMethodOp? with
       | some (.inl bop) => match args with
@@ -193,7 +193,7 @@ public def Member.evalAccessors (head : Spec.Value) (accs : List MemAccess)
         | none => .error (.cstError .unsupportedError)
   -- Attribute access `recv.attr`.
   | .field i :: rest =>
-    match Ident.toUnreservedString? i with
+    match Ident.toUnrestrictedString? i with
     | none => .error (.cstError .stringError)
     | some attr => do
       let v ← Spec.getAttr head attr es

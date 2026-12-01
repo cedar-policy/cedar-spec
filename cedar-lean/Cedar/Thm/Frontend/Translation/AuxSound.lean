@@ -383,7 +383,7 @@ theorem constructExprRel_applyRelOp_eq
   | .inr fs => fs
 
 /-- Helper: `fieldChain?` and `constructAttrsAux?` are the same function
-    (both filter via `toUnreservedId?`/`toUnreservedString?` on `.field` accessors,
+    (both filter via `toUnrestrictedString?` on `.field` accessors,
     rejecting `.index`). -/
 theorem fieldChain?_eq_constructAttrsAux?
     (xs : List Cst.MemAccess) :
@@ -402,9 +402,8 @@ theorem fieldChain?_eq_constructAttrsAux?
 /-- For the `rHas` case: `Cst.AddExpr.toHasRhs?` (translation) and `Cst.AddExpr.toAttrs?`
     (evaluation) produce identical attribute lists when collapsed via `hasRhsToList`.
 
-    With the evaluator strengthened to use `toUnreservedId?` (mismatch 2) and
-    `unescape?` (mismatch 3), the only structural difference is the `Sum` vs `List`
-    output type, which `hasRhsToList` bridges. -/
+    The only structural difference is the `Sum` vs `List` output type, which
+    `hasRhsToList` bridges. -/
 theorem addExpr_toHasRhs_toAttrs_agrees
     {e : Cst.AddExpr} {rhs : String ⊕ List String} :
     e.toHasRhs? = some rhs →
@@ -466,55 +465,42 @@ theorem addExpr_toHasRhs_toAttrs_agrees
         simp at hname; subst hname
         simp [fieldChain?_eq_constructAttrsAux?, htail]
         rw [← hrhsEq]
-        simp [hasRhsToList, ← hattrsEq, Cst.Ident.toHasHead?, Cst.varToString]
+        simp [hasRhsToList, ← hattrsEq, Cst.Ident.toUnrestrictedString?, Cst.varToString]
       | action =>
         simp at hname; subst hname
         simp [fieldChain?_eq_constructAttrsAux?, htail]
         rw [← hrhsEq]
-        simp [hasRhsToList, ← hattrsEq, Cst.Ident.toHasHead?, Cst.varToString]
+        simp [hasRhsToList, ← hattrsEq, Cst.Ident.toUnrestrictedString?, Cst.varToString]
       | resource =>
         simp at hname; subst hname
         simp [fieldChain?_eq_constructAttrsAux?, htail]
         rw [← hrhsEq]
-        simp [hasRhsToList, ← hattrsEq, Cst.Ident.toHasHead?, Cst.varToString]
+        simp [hasRhsToList, ← hattrsEq, Cst.Ident.toUnrestrictedString?, Cst.varToString]
       | context =>
         simp at hname; subst hname
         simp [fieldChain?_eq_constructAttrsAux?, htail]
         rw [← hrhsEq]
-        simp [hasRhsToList, ← hattrsEq, Cst.Ident.toHasHead?, Cst.varToString]
+        simp [hasRhsToList, ← hattrsEq, Cst.Ident.toUnrestrictedString?, Cst.varToString]
     | none =>
       rw [hvar] at hbody
       cases han : (⟨np, nname⟩ : Cst.Name).toAName? with
       | none => rw [han] at hbody; simp at hbody
       | some an =>
         rw [han] at hbody
-        simp [Option.bind_eq_some_iff, Option.map_eq_some_iff] at hbody
-        obtain ⟨hp, first, hfirst, attrs, hattrs, hrhseq⟩ := hbody
+        simp [Option.map_eq_some_iff] at hbody
+        obtain ⟨hp, attrs, hattrs, hrhseq⟩ := hbody
         have han_eq := Cst.Name.toAName?_agrees han
         have hnpath : np = [] := by
-          rw [han_eq] at hp; simp at hp; exact hp
+          rw [han_eq] at hp; simpa using hp
         subst hnpath
-        rw [han_eq] at hfirst
-        simp at hfirst
-        cases hname : nname with
-        | idIdent s hs_kw =>
-          rw [hname] at hfirst
-          simp [Cst.Ident.toString] at hfirst
-          have hs_first : s = first := by
-            simp only [String.toUnreservedCedarId?] at hfirst
-            split at hfirst <;> simp_all
-          simp [Cst.constructAttrs?, Option.bind_eq_some_iff] at hattrs
-          obtain ⟨tail, htail, hattrs_eq2⟩ := hattrs
-          simp [fieldChain?_eq_constructAttrsAux?, htail]
-          rw [← hrhseq]
-          simp [hasRhsToList, Cst.Ident.toHasHead?, hfirst,
-                ← hs_first, ← hattrs_eq2]
-        | idPrincipal | idAction | idResource | idContext
-        | idTrue | idFalse | idPermit | idForbid
-        | idWhen | idUnless | idIn | idHas | idLike | idIs
-        | idIf | idThen | idElse =>
-          rw [hname] at hfirst
-          simp [Cst.Ident.toString, String.toUnreservedCedarId?, Cst.keywords] at hfirst
+        have hid : nname.toUnrestrictedString? = some an.id := by
+          simp [Cst.Name.toAName?, Option.bind_eq_some_iff] at han
+          obtain ⟨id, hid, rfl⟩ := han; exact hid
+        simp [Cst.constructAttrs?, Option.bind_eq_some_iff] at hattrs
+        obtain ⟨tail, htail, hattrs_eq2⟩ := hattrs
+        simp [fieldChain?_eq_constructAttrsAux?, htail, hid]
+        rw [← hrhseq]
+        simp [hasRhsToList, ← hattrs_eq2]
   | .ref r =>
     rw [hmi] at hbody; simp at hbody
   | .expr e' =>
@@ -539,8 +525,7 @@ theorem fieldChain?_eq_nil {access : List Cst.MemAccess} :
 
 /-- Converse direction (eval ⟹ translate) for `rHas`: if the evaluator's
     `toAttrs?` succeeds, then the translator's `toHasRhs?` also succeeds.  Both
-    accept exactly the same bare field-chain shapes: the evaluator was
-    strengthened to use `toHasHead?`/`toUnreservedId?`/`unescape?`, and
+    accept exactly the same bare field-chain shapes, and
     `fieldChain? = Cst.constructAttrsAux?`. -/
 theorem addExpr_toAttrs_toHasRhs {e : Cst.AddExpr} {attrs : List Attr} :
     e.toAttrs? = some attrs →
@@ -585,7 +570,7 @@ theorem addExpr_toAttrs_toHasRhs {e : Cst.AddExpr} {attrs : List Attr} :
             cases np with
             | cons _ _ => simp at h
             | nil =>
-              cases hhh : Cst.Ident.toHasHead? nname with
+              cases hhh : Cst.Ident.toUnrestrictedString? nname with
               | none => simp [hhh] at h
               | some idStr =>
                 cases nname with
@@ -605,21 +590,10 @@ theorem addExpr_toAttrs_toHasRhs {e : Cst.AddExpr} {attrs : List Attr} :
                   exact ⟨.inr ("context" :: fields), by
                     simp [Cst.AddExpr.toHasRhs?, Cst.Primary.toExprOrSpecial?,
                           Cst.Name.toVar?, Cst.varToString, Cst.constructAttrs?, hcaeq]⟩
-                | idIdent s hs_kw =>
-                  simp only [Cst.Ident.toHasHead?] at hhh
-                  have htus : String.toUnreservedCedarId? s = some s := by
-                    have := Cst.toUnreservedCedarId_some_eq hhh
-                    subst this; exact hhh
-                  have hnr := Cst.toUnreservedCedarId_some_ne_reserved htus
-                  refine ⟨.inr (s :: fields), ?_⟩
+                | _ =>
+                  refine ⟨.inr (idStr :: fields), ?_⟩
                   simp [Cst.AddExpr.toHasRhs?, Cst.Primary.toExprOrSpecial?,
-                        Cst.Name.toVar?, Cst.Name.toAName?,
-                        Cst.Name.toAName?,
-                        Cst.Ident.toUnrestrictedString?,
-                        htus, hnr, Cst.constructAttrs?, hcaeq]
-                | idTrue | idFalse | idPermit | idForbid | idWhen | idUnless
-                | idIn | idHas | idLike | idIs | idIf | idThen | idElse =>
-                  simp [Cst.Ident.toHasHead?] at hhh
+                        Cst.Name.toVar?, Cst.Name.toAName?, hhh, Cst.constructAttrs?, hcaeq]
           | ref _ | expr _ | slot _ | eList _ | rInits _ => simp at h
 /-- `toAttrs?` always produces a non-empty list when it succeeds: the result is
     either `[unescaped_lit]` or `head :: fields`. -/
@@ -1125,13 +1099,10 @@ private theorem mapM_toAst_field_head {i2 : Cst.Ident} {rest2 : List Cst.MemAcce
   simp only [List.mapM_cons, Option.pure_def, Option.bind_eq_bind, Option.bind_eq_some_iff,
     Option.some.injEq] at h
   obtain ⟨a2, ha2, r2, _, rfl⟩ := h
-  cases i2 with
-  | idIdent s2 hs2 =>
-    simp only [Cst.MemAccess.toAstAccessor?, Option.bind_eq_bind, Option.bind_eq_some_iff,
-      Option.some.injEq] at ha2
-    obtain ⟨s2, _, rfl⟩ := ha2
-    exact ⟨_, _, rfl⟩
-  | _ => simp [Cst.MemAccess.toAstAccessor?] at ha2
+  simp only [Cst.MemAccess.toAstAccessor?, Option.bind_eq_bind, Option.bind_eq_some_iff,
+    Option.some.injEq] at ha2
+  obtain ⟨s2, _, rfl⟩ := ha2
+  exact ⟨_, _, rfl⟩
 
 /-- An `.index`-headed CST accessor list translates to an `.index`-headed AST list. -/
 private theorem mapM_toAst_index_head {ex2 : Cst.Expr} {rest2 : List Cst.MemAccess}
@@ -1189,37 +1160,33 @@ theorem evalAccessors_eq
     simp only [List.mapM_cons, List.mapM_nil, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.pure_def,
       Option.some.injEq] at htrans
     obtain ⟨a_ast, ha_ast, rest_ast, hrest, rfl⟩ := htrans
-    cases i with
-    | idIdent s0 hs0 =>
-      simp only [Cst.MemAccess.toAstAccessor?, Cst.Ident.toUnreservedString?,
-        Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at ha_ast
-      obtain ⟨s, hs, rfl⟩ := ha_ast
-      subst hrest
-      have hs_eq : s0 = s := Cst.toUnreservedCedarId_some_eq hs
-      subst hs_eq
-      rw [memberAuxB_field_nil] at hb
-      have hev : Cst.Member.evalAccessors head [.field (.idIdent s0 hs0)] req es
-               = (do let hv ← Spec.getAttr head s0 es; Cst.Member.evalAccessors hv [] req es) := by
-        simp [Cst.Member.evalAccessors, Cst.Ident.toUnreservedString?, hs]
-      have hstep : evaluate (Expr.getAttr headExpr s0) req es
-                   = Spec.getAttr head s0 es := by
-        simp [evaluate, hhead, bind, Except.bind]
-      have hbrec : Cst.memberAuxB (Expr.getAttr headExpr s0) [] = some bexp := hb
-      rw [hev]
-      exact evalAccessors_step_eq hstep hbrec
-        (fun hv' hge => evalAccessors_eq [] [] _ bexp hv' (by simp) hbrec hge
-          (fun ce hsz => harg ce (Nat.lt_trans hsz (by simp only [List.cons.sizeOf_spec]; omega))))
-    | _ => simp [Cst.MemAccess.toAstAccessor?] at ha_ast
+    simp only [Cst.MemAccess.toAstAccessor?, Option.bind_eq_bind, Option.bind_eq_some_iff,
+      Option.some.injEq] at ha_ast
+    obtain ⟨s, hs, rfl⟩ := ha_ast
+    subst hrest
+    have hs_eq := Cst.Ident.toUnrestrictedString?_eq_toString hs
+    rw [memberAuxB_field_nil, ← hs_eq] at hb
+    have hev : Cst.Member.evalAccessors head [.field i] req es
+             = (do let hv ← Spec.getAttr head s es; Cst.Member.evalAccessors hv [] req es) := by
+      simp [Cst.Member.evalAccessors, hs]
+    have hstep : evaluate (Expr.getAttr headExpr s) req es
+                 = Spec.getAttr head s es := by
+      simp [evaluate, hhead, bind, Except.bind]
+    have hbrec : Cst.memberAuxB (Expr.getAttr headExpr s) [] = some bexp := hb
+    rw [hev]
+    exact evalAccessors_step_eq hstep hbrec
+      (fun hv' hge => evalAccessors_eq [] [] _ bexp hv' (by simp) hbrec hge
+        (fun ce hsz => harg ce (Nat.lt_trans hsz (by simp only [List.cons.sizeOf_spec]; omega))))
   | .field i :: .call args :: rest2, accs_ast, headExpr, bexp, head, htrans, hb, hhead, harg => by
     rw [List.mapM_cons] at htrans
     simp only [Option.pure_def, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at htrans
     obtain ⟨a_ast, ha_ast, tl_ast, htl, rfl⟩ := htrans
+    simp only [Cst.MemAccess.toAstAccessor?, Option.bind_eq_bind, Option.bind_eq_some_iff,
+      Option.some.injEq] at ha_ast
+    obtain ⟨s', hs, rfl⟩ := ha_ast
     cases i with
-    | idIdent s0 hs0 =>
-      simp only [Cst.MemAccess.toAstAccessor?, Cst.Ident.toUnreservedString?,
-        Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at ha_ast
-      obtain ⟨s, hs, rfl⟩ := ha_ast
-      have hs_eq : s = s0 := (Cst.toUnreservedCedarId_some_eq hs).symm
+    | idIdent s hs0 =>
+      have hs_eq : s = s' := (Cst.Ident.toUnrestrictedString?_eq_toString hs).symm
       subst hs_eq
       rw [List.mapM_cons] at htl
       simp only [Option.pure_def, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at htl
@@ -1247,7 +1214,7 @@ theorem evalAccessors_eq
           have hev : Cst.Member.evalAccessors head (.field (.idIdent s hs0) :: .call args :: rest2) req es
                    = (do let hv ← (do let argVals ← args.mapM (·.evaluate req es); call xfn (head :: argVals));
                          Cst.Member.evalAccessors hv rest2 req es) := by
-            simp [Cst.Member.evalAccessors, Cst.Ident.toUnreservedString?, hs, hop, hx, bind_assoc]
+            simp [Cst.Member.evalAccessors, hs, hop, hx, bind_assoc]
           rw [hev]
           exact evalAccessors_step_eq hstep hb
             (fun hv' hge => evalAccessors_eq rest2 rest2_ast (.call xfn (headExpr :: xs)) bexp hv'
@@ -1276,7 +1243,7 @@ theorem evalAccessors_eq
               have hev : Cst.Member.evalAccessors head (.field (.idIdent s hs0) :: .call [arg] :: rest2) req es
                        = (do let hv ← (do let argVal ← arg.evaluate req es; apply₂ bop head argVal es);
                              Cst.Member.evalAccessors hv rest2 req es) := by
-                simp [Cst.Member.evalAccessors, Cst.Ident.toUnreservedString?, hs, hop, bind_assoc]
+                simp [Cst.Member.evalAccessors, hs, hop, bind_assoc]
               rw [hev]
               exact evalAccessors_step_eq hstep hb
                 (fun hv' hge => evalAccessors_eq rest2 rest2_ast (.binaryApp bop headExpr ax) bexp hv'
@@ -1295,59 +1262,58 @@ theorem evalAccessors_eq
               simp [evaluate, hhead, bind, Except.bind]
             have hev : Cst.Member.evalAccessors head (.field (.idIdent s hs0) :: .call [] :: rest2) req es
                      = (do let hv ← apply₁ uop head; Cst.Member.evalAccessors hv rest2 req es) := by
-              simp [Cst.Member.evalAccessors, Cst.Ident.toUnreservedString?, hs, hop, bind, Except.bind]
+              simp [Cst.Member.evalAccessors, hs, hop, bind, Except.bind]
             rw [hev]
             exact evalAccessors_step_eq hstep hb
               (fun hv' hge => evalAccessors_eq rest2 rest2_ast (.unaryApp uop headExpr) bexp hv'
                 hrest2 hb hge (fun ce hsz => harg ce (Nat.lt_trans hsz
                   (by simp only [List.cons.sizeOf_spec, Cst.MemAccess.call.sizeOf_spec]; omega))))
-    | _ => simp [Cst.MemAccess.toAstAccessor?] at ha_ast
+    | _ =>
+      -- Only plain identifiers name methods.
+      rw [List.mapM_cons] at htl
+      simp only [Option.pure_def, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at htl
+      obtain ⟨a2_ast, ha2_ast, rest2_ast, hrest2, rfl⟩ := htl
+      simp only [Cst.MemAccess.toAstAccessor?, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at ha2_ast
+      obtain ⟨xs, hxs, rfl⟩ := ha2_ast
+      simp [memberAuxB_field_call, Cst.Ident.toMeth?] at hb
   | .field i :: .field i2 :: rest2, accs_ast, headExpr, bexp, head, htrans, hb, hhead, harg => by
     rw [List.mapM_cons] at htrans
     simp only [Option.pure_def, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at htrans
     obtain ⟨a_ast, ha_ast, tl_ast, htl, rfl⟩ := htrans
-    cases i with
-    | idIdent s0 hs0 =>
-      simp only [Cst.MemAccess.toAstAccessor?, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at ha_ast
-      obtain ⟨s, hs, rfl⟩ := ha_ast
-      have hs_eq : s0 = s := Cst.toUnreservedCedarId_some_eq hs
-      subst hs_eq
-      obtain ⟨id2, r2, htl_shape⟩ := mapM_toAst_field_head htl
-      rw [htl_shape, memberAuxB_field_field, ← htl_shape] at hb
-      have hev : Cst.Member.evalAccessors head (.field (.idIdent s0 hs0) :: .field i2 :: rest2) req es
-               = (do let hv ← getAttr head s0 es; Cst.Member.evalAccessors hv (.field i2 :: rest2) req es) := by
-        simp [Cst.Member.evalAccessors, hs]
-      have hstep : evaluate (Expr.getAttr headExpr (s0)) req es
-                   = getAttr head s0 es := by
-        simp [evaluate, hhead, bind, Except.bind]
-      rw [hev]
-      exact evalAccessors_step_eq hstep hb
-        (fun hv' hge => evalAccessors_eq (.field i2 :: rest2) tl_ast _ bexp hv'
-          htl hb hge (fun ce hsz => harg ce (Nat.lt_trans hsz (by simp only [List.cons.sizeOf_spec]; omega))))
-    | _ => simp [Cst.MemAccess.toAstAccessor?] at ha_ast
+    simp only [Cst.MemAccess.toAstAccessor?, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at ha_ast
+    obtain ⟨s0, hs, rfl⟩ := ha_ast
+    have hs_eq := Cst.Ident.toUnrestrictedString?_eq_toString hs
+    obtain ⟨id2, r2, htl_shape⟩ := mapM_toAst_field_head htl
+    rw [htl_shape, memberAuxB_field_field, ← htl_shape, ← hs_eq] at hb
+    have hev : Cst.Member.evalAccessors head (.field i :: .field i2 :: rest2) req es
+             = (do let hv ← getAttr head s0 es; Cst.Member.evalAccessors hv (.field i2 :: rest2) req es) := by
+      simp [Cst.Member.evalAccessors, hs]
+    have hstep : evaluate (Expr.getAttr headExpr s0) req es
+                 = getAttr head s0 es := by
+      simp [evaluate, hhead, bind, Except.bind]
+    rw [hev]
+    exact evalAccessors_step_eq hstep hb
+      (fun hv' hge => evalAccessors_eq (.field i2 :: rest2) tl_ast _ bexp hv'
+        htl hb hge (fun ce hsz => harg ce (Nat.lt_trans hsz (by simp only [List.cons.sizeOf_spec]; omega))))
   | .field i :: .index ex2 :: rest2, accs_ast, headExpr, bexp, head, htrans, hb, hhead, harg => by
     rw [List.mapM_cons] at htrans
     simp only [Option.pure_def, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at htrans
     obtain ⟨a_ast, ha_ast, tl_ast, htl, rfl⟩ := htrans
-    cases i with
-    | idIdent s0 hs0 =>
-      simp only [Cst.MemAccess.toAstAccessor?, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at ha_ast
-      obtain ⟨s, hs, rfl⟩ := ha_ast
-      have hs_eq : s0 = s := Cst.toUnreservedCedarId_some_eq hs
-      subst hs_eq
-      obtain ⟨id2, r2, htl_shape⟩ := mapM_toAst_index_head htl
-      rw [htl_shape, memberAuxB_field_index, ← htl_shape] at hb
-      have hev : Cst.Member.evalAccessors head (.field (.idIdent s0 hs0) :: .index ex2 :: rest2) req es
-               = (do let hv ← getAttr head s0 es; Cst.Member.evalAccessors hv (.index ex2 :: rest2) req es) := by
-        simp [Cst.Member.evalAccessors, hs]
-      have hstep : evaluate (Expr.getAttr headExpr (s0)) req es
-                   = getAttr head s0 es := by
-        simp [evaluate, hhead,  bind, Except.bind]
-      rw [hev]
-      exact evalAccessors_step_eq hstep hb
-        (fun hv' hge => evalAccessors_eq (.index ex2 :: rest2) tl_ast _ bexp hv'
-          htl hb hge (fun ce hsz => harg ce (Nat.lt_trans hsz (by simp only [List.cons.sizeOf_spec]; omega))))
-    | _ => simp [Cst.MemAccess.toAstAccessor?] at ha_ast
+    simp only [Cst.MemAccess.toAstAccessor?, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at ha_ast
+    obtain ⟨s0, hs, rfl⟩ := ha_ast
+    have hs_eq := Cst.Ident.toUnrestrictedString?_eq_toString hs
+    obtain ⟨id2, r2, htl_shape⟩ := mapM_toAst_index_head htl
+    rw [htl_shape, memberAuxB_field_index, ← htl_shape, ← hs_eq] at hb
+    have hev : Cst.Member.evalAccessors head (.field i :: .index ex2 :: rest2) req es
+             = (do let hv ← getAttr head s0 es; Cst.Member.evalAccessors hv (.index ex2 :: rest2) req es) := by
+      simp [Cst.Member.evalAccessors, hs]
+    have hstep : evaluate (Expr.getAttr headExpr s0) req es
+                 = getAttr head s0 es := by
+      simp [evaluate, hhead, bind, Except.bind]
+    rw [hev]
+    exact evalAccessors_step_eq hstep hb
+      (fun hv' hge => evalAccessors_eq (.index ex2 :: rest2) tl_ast _ bexp hv'
+        htl hb hge (fun ce hsz => harg ce (Nat.lt_trans hsz (by simp only [List.cons.sizeOf_spec]; omega))))
 termination_by accs_cst _ _ _ _ _ _ _ _ => accs_cst.length
 decreasing_by all_goals (simp_wf <;> omega)
 

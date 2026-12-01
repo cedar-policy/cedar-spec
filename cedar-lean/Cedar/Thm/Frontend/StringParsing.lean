@@ -205,30 +205,9 @@ end Cedar.Frontend
 /- CST Identifiers theorems below. -/
 namespace Cedar.Frontend.Cst
 
-public theorem unreserved_iff_not_in_keywords {s : String} :
-    s.toUnreservedCedarId?.isSome = true ↔ s ∉ keywords ∧ s ≠ reservedId := by
-  simp only [String.toUnreservedCedarId?]
-  split <;> rename_i h <;> simp only [Option.isSome_none, Option.isSome_some] <;> grind
-
-@[simp]
-public theorem Ident.toUnreservedString?_idIdent (s : String) (h : s ∉ keywords)
-    (h' : s ≠ reservedId) :
-    Ident.toUnreservedString? (.idIdent s h) = some s := by
-  simp [Ident.toUnreservedString?, String.toUnreservedCedarId?, h, h']
-
 @[simp]
 public theorem Ident.toString_idIdent (s : String) (h : s ∉ keywords) :
     Ident.toString (.idIdent s h) = s := rfl
-
-public theorem toUnreservedCedarId_some_eq {s s0: String} (h: s.toUnreservedCedarId? = some s0) :
-     s = s0 := by
-  simp only [String.toUnreservedCedarId?] at h
-  split at h <;> simp_all
-
-public theorem toUnreservedCedarId_some_ne_reserved {s s0 : String}
-    (h : s.toUnreservedCedarId? = some s0) : s ≠ reservedId := by
-  simp only [String.toUnreservedCedarId?] at h
-  split at h <;> simp_all
 
 public theorem toCedarExtFunction?_some_ne_reserved {s : String} {xfn : Spec.ExtFun}
     (h : s.toCedarExtFunction? = some xfn) : s ≠ reservedId := by

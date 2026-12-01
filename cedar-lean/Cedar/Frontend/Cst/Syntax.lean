@@ -309,6 +309,7 @@ public inductive Primary where
   -- cst::Primary::Name(Node<Name>)
   | name (n : Name)
   -- cst::Primary::Slot(Node<Slot>)
+  -- Templates are not supported yet: the translator rejects every slot.
   | slot (s : Str)
   -- cst::Primary::Expr(Node<Expr>)
   | expr (e : Expr)

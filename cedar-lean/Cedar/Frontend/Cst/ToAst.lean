@@ -204,7 +204,7 @@ public def constructExprRel (op : RelOp) (e₁ e₂ : Spec.Expr) : Spec.Expr :=
 public def constructAttrsAux? : List MemAccess → Option (List String)
   | [] => some []
   | .field id :: rest => do
-    let head ← Ident.toUnreservedString? id
+    let head ← Ident.toUnrestrictedString? id
     let tail ← constructAttrsAux? rest
     head :: tail
   | .index _ :: _ => none
@@ -250,11 +250,9 @@ decreasing_by
 
 public def MemAccess.toAstAccessor? (m : MemAccess) : Option AstAccessor :=
   match m with
-  | .field i => match i with
-    | .idIdent s h => do
-      let _ ← Ident.toUnreservedString? (.idIdent s h)
-      some (.field (.idIdent s h))
-    | _ => none
+  | .field i => do
+    let _ ← Ident.toUnrestrictedString? i
+    some (.field i)
   | .index e => do
     let s ← Expr.toUnescapedStringLiteral? e
     some (.index s)
@@ -420,8 +418,7 @@ public def AddExpr.toHasRhs? (e : AddExpr) : Option (String ⊕ List String) := 
     | .strLit lit, [] => (unescape? lit).map .inl
     | .var v, rest => (constructAttrs? (varToString v) rest).map .inr
     | .name n, rest => if !n.path.isEmpty then none else
-      let first ← n.id.toUnreservedCedarId?
-      (constructAttrs? first rest).map .inr
+      (constructAttrs? n.id rest).map .inr
     | _, _ => none
   | _ => none
 termination_by (sizeOf e, 2)
@@ -722,5 +719,7 @@ public def PolicyImpl.toPolicy? (p : PolicyImpl) : Option Spec.Policy := do
 public def Policy.toPolicy? : Policy → Option Spec.Policy
   | .policy p => p.toPolicy?
 
+/-- Translate static policies, like Rust's `to_policy` applied to each policy.
+    Templates are not supported yet: a policy containing a slot does not translate. -/
 public def Policies.toPolicies? (ps : Policies) : Option Spec.Policies := do
   ps.ps.mapM Policy.toPolicy?

@@ -31,15 +31,12 @@ public def Member.toLit? (e : Member) : Option Literal :=
   | .literal l => some l
   | _ => none
 
-public def Ident.toUnreservedString? : Ident → Option String
-  | .idIdent s _ => s.toUnreservedCedarId?
-  | _ => none
-
 /-- Convert an identifier to its string form, accepting variable/keyword
-    identifiers that are valid as (parts of) entity-type names but rejecting
-    the reserved keywords (`true`, `false`, `in`, `has`, `like`, `is`, `if`,
-    `then`, `else`) and `reservedId`. Shared by the translator (`Name.toAName?`)
-    and the evaluator. -/
+    identifiers but rejecting the reserved keywords (`true`, `false`, `in`,
+    `has`, `like`, `is`, `if`, `then`, `else`) and `reservedId`. This is the
+    set accepted by Rust's `to_unreserved_ident` (attribute and method names),
+    and by `to_valid_ident` followed by the `Name` reserved check (name
+    components). Shared by the translator and the evaluator. -/
 public def Ident.toUnrestrictedString? : Ident → Option String
   | .idPrincipal => some "principal"
   | .idAction => some "action"
@@ -133,9 +130,8 @@ public def AddExpr.toEntityTypeName? (e : AddExpr) : Option Spec.EntityType :=
     let member := unary.item
     if !member.access.isEmpty then none else
     match member.item with
-    | .name n => match n.toVar? with
-      | some _ => none
-      | none   => Name.toAName? n
+    -- Like Rust's `into_entity_type`, a variable name is a valid entity type.
+    | .name n => Name.toAName? n
     | _ => none
   | some _ => none
 
@@ -145,7 +141,7 @@ public def AddExpr.toEntityTypeName? (e : AddExpr) : Option Spec.EntityType :=
 public def fieldChain? : List MemAccess → Option (List Spec.Attr)
   | [] => some []
   | .field id :: xs => do
-      let head ← Ident.toUnreservedString? id
+      let head ← Ident.toUnrestrictedString? id
       let tail ← fieldChain? xs
       some (head :: tail)
   | _ :: _ => none
@@ -186,20 +182,6 @@ public def annotationsValid? (as : List Annotation) : Bool :=
     | none => true
     | some (.string s) => (unescape? s).isSome)
 
--- Head string for a name appearing at the start of a `has` field chain.
--- Mirrors the translator's two paths:
---   * `.var v` arm (when `n.toVar? = some v`): use `v.toString` directly,
---     allowing the four var idents through without an unreserved check.
---   * `.name an` arm (when `n.toVar? = none`): filter via `toUnreservedId?`,
---     accepting only `.idIdent s` with `s` unreserved.
-public def Ident.toHasHead? : Cst.Ident → Option String
-  | .idPrincipal => some "principal"
-  | .idAction    => some "action"
-  | .idResource  => some "resource"
-  | .idContext   => some "context"
-  | .idIdent s _   => String.toUnreservedCedarId? s
-  | _            => none
-
 public def AddExpr.toAttrs? (e : AddExpr) : Option (List Spec.Attr) :=
   if !e.extended.isEmpty then none else
   let mult := e.initial
@@ -217,9 +199,8 @@ public def AddExpr.toAttrs? (e : AddExpr) : Option (List Spec.Attr) :=
         else none
       | .literal _ => none
       | .name { path := [], name := id } =>
-        -- Mirror the translator's combined `.var v` / `.name n` arms via
-        -- the helper above.
-        match Ident.toHasHead? id with
+        -- Mirror the translator's combined `.var v` / `.name n` arms.
+        match Ident.toUnrestrictedString? id with
         | some idStr => some (idStr :: fields)
         | none       => none
       | .name _ => none
