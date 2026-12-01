@@ -63,22 +63,27 @@ where
 
 
 public def String.toUnreservedCedarId? (s : String) : Option String :=
-  if s ∈ Cedar.Frontend.Cst.keywords then none else some s
+  if s ∈ Cedar.Frontend.Cst.keywords ∨ s = Cedar.Frontend.Cst.reservedId then none else some s
 
-public def String.toCedarExtFun? : String → Option Cedar.Spec.ExtFun
+/-- Extension functions that Rust calls in function style, `f(args)`. -/
+public def String.toCedarExtFunction? : String → Option Cedar.Spec.ExtFun
   | "decimal" => some .decimal
+  | "ip" => some .ip
+  | "datetime" => some .datetime
+  | "duration" => some .duration
+  | _ => none
+
+/-- Extension functions that Rust calls in method style, `recv.f(args)`. -/
+public def String.toCedarExtMethod? : String → Option Cedar.Spec.ExtFun
   | "lessThan" => some .lessThan
   | "lessThanOrEqual" => some .lessThanOrEqual
   | "greaterThan" => some .greaterThan
   | "greaterThanOrEqual" => some .greaterThanOrEqual
-  | "ip" => some .ip
   | "isIpv4" => some .isIpv4
   | "isIpv6" => some .isIpv6
   | "isLoopback" => some .isLoopback
   | "isMulticast" => some .isMulticast
   | "isInRange" => some .isInRange
-  | "datetime" => some .datetime
-  | "duration" => some .duration
   | "offset" => some .offset
   | "durationSince" => some .durationSince
   | "toDate" => some .toDate
@@ -106,8 +111,8 @@ namespace Cedar.Frontend.Cst
 /-- Parse a `\u{...}` unicode escape body from `cs` (the characters *after* the
     opening `{`). On success, returns the decoded character together with the
     characters remaining *after* the closing `}`. Returns `none` if the escape
-    is malformed (missing `}`, empty/overlong digit run, invalid hex digit, or
-    codepoint out of range). -/
+    is malformed (missing `}`, empty/overlong digit run, invalid hex digit,
+    codepoint out of range, or surrogate codepoint). -/
 def parseUnicodeEscape? (cs : List Char) :
     Option (Char × { remaining : List Char // remaining.length < cs.length }) :=
   let digits := cs.takeWhile (· ≠ '}')
@@ -118,7 +123,7 @@ def parseUnicodeEscape? (cs : List Char) :
     let codepoint ← digits.foldlM (fun acc d => do
       let v ← d.asHexNat.toOption
       some (acc * 16 + v)) 0
-    if codepoint > 0x10FFFF then none
+    if codepoint > 0x10FFFF ∨ (0xD800 ≤ codepoint ∧ codepoint ≤ 0xDFFF) then none
     have hlt : remaining.length < cs.length := by
       have hdig : digits.length ≤ cs.length :=
         List.IsPrefix.length_le (List.takeWhile_prefix _)
@@ -147,6 +152,8 @@ def toPatternAux (input : List Char) : Option Spec.Pattern :=
       some (.justChar c :: tail)
     | none => none
   | '\\' :: _ => none
+  -- Like Rust's `unescape_str`, reject an unescaped `"` or carriage return.
+  | '"' :: _ | '\r' :: _ => none
   | '*' :: cs => do let tail ← toPatternAux cs; some (.star :: tail)
   | c :: cs => do let tail ← toPatternAux cs; some (.justChar c :: tail)
 termination_by input.length
@@ -177,6 +184,8 @@ def unescapeAux (input : List Char) : Option (List Char) :=
       some (c :: tail)
     | none => none
   | '\\' :: _ => none
+  -- Like Rust's `unescape_str`, reject an unescaped `"` or carriage return.
+  | '"' :: _ | '\r' :: _ => none
   | c :: cs => do
     let tail ← unescapeAux cs
     some (c :: tail)

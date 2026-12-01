@@ -136,13 +136,15 @@ termination_by sizeOf e
   we first evaluate the head, and then defer to evaluation the rest of the accessors.
 
   Function arguments are evaluated eagerly, and the function evaluation itself defers to the
-  evaluation in `Spec` (we don't duplicate semantics of "extensions").
+  evaluation in `Spec` (we don't duplicate semantics of "extensions"). Only function-style
+  extension functions can be called this way; method-style ones are handled by
+  `Member.evalAccessors`.
 -/
 public def Member.evaluate (e : Member) (req : Spec.Request) (es : Spec.Entities) : Spec.Result Spec.Value :=
   match e with
   -- Function calls
   | { item := .name { path := [], name := .idIdent s _ }, access := .call args :: rest } =>
-    match s.toCedarExtFun? with
+    match s.toCedarExtFunction? with
     | none => .error (.cstError .unsupportedError)
     | some xfn => do
       let args ← args.mapM (fun a => a.evaluate req es)
@@ -161,7 +163,7 @@ decreasing_by
 
 /--
   Evaluate a sequence of accessors given the value of a head.
-  Accessors are either method calls or field accesses.
+  Accessors are either method calls (built-in or extension methods) or field accesses.
 -/
 public def Member.evalAccessors (head : Spec.Value) (accs : List MemAccess)
     (req : Spec.Request) (es : Spec.Entities) : Spec.Result Spec.Value :=
@@ -183,7 +185,12 @@ public def Member.evalAccessors (head : Spec.Value) (accs : List MemAccess)
           let v ← Spec.apply₁ uop head
           Member.evalAccessors v rest req es
         else .error (.cstError .arityError)
-      | none => .error (.cstError .unsupportedError)
+      | none => match m.toCedarExtMethod? with
+        | some xfn => do
+          let argVals ← args.mapM (fun a => a.evaluate req es)
+          let v ← Spec.call xfn (head :: argVals)
+          Member.evalAccessors v rest req es
+        | none => .error (.cstError .unsupportedError)
   -- Attribute access `recv.attr`.
   | .field i :: rest =>
     match Ident.toUnreservedString? i with
@@ -204,7 +211,9 @@ public def Member.evalAccessors (head : Spec.Value) (accs : List MemAccess)
 termination_by sizeOf accs
 decreasing_by
   all_goals simp_wf
-  all_goals omega
+  all_goals first
+    | omega
+    | (have := List.sizeOf_lt_of_mem (by assumption); omega)
 
 -- NegOp: nBang i, nOverBang, nDash i, nOverDash
 -- The `.nDash` numeric-literal case is handled specially so that the value

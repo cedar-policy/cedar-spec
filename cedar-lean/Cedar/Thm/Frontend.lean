@@ -60,8 +60,8 @@ theorem toPolicy?_implies_toAExpr?
   intro htrans
   obtain ⟨p⟩ := cp
   simp only [Cst.Policy.toPolicy?, Cst.PolicyImpl.toPolicy?, bind, Option.bind_eq_some_iff,
-    Option.some.injEq] at htrans
-  obtain ⟨eff, heff, ⟨ps, acts, rs⟩, hsc, conds, hconds, _⟩ := htrans
+    Option.ite_none_right_eq_some, Option.some.injEq] at htrans
+  obtain ⟨eff, heff, ⟨ps, acts, rs⟩, hsc, conds, hconds, _, _⟩ := htrans
   -- Invert `extractScope?`: exactly three scope variables.
   simp only [Cst.Policy.toExpr, Cst.PolicyImpl.toExpr]
   match hvars : p.vars, hsc with
@@ -122,9 +122,10 @@ theorem policy_hasError_agrees (cp : Cst.Policy) (ap : Spec.Policy)
 
 /-- Per-policy agreement of the error check. -/
 theorem policy_errored_agrees (cp : Cst.Policy) (ap : Spec.Policy)
-    (req : Request) (es : Entities)
-    (htrans : cp.toPolicy? = some ap) :
+    (req : Request) (es : Entities) :
+    cp.toPolicy? = some ap →
     (if Cst.hasError cp req es then some cp.id else none) = errored ap req es := by
+  intro htrans
   have hhe : Cst.hasError cp req es = hasError ap req es :=
     policy_hasError_agrees cp ap req es htrans
   have hid : cp.id = ap.id := (toPolicy?_id_eq htrans).symm
@@ -132,15 +133,16 @@ theorem policy_errored_agrees (cp : Cst.Policy) (ap : Spec.Policy)
 
 /-- Per-policy agreement of the effect-filtered satisfaction check. -/
 theorem policy_satisfiedWithEffect_agrees (cp : Cst.Policy) (ap : Spec.Policy)
-    (req : Request) (es : Entities) (eff : Effect)
-    (htrans : cp.toPolicy? = some ap) :
+    (req : Request) (es : Entities) (eff : Effect):
+    cp.toPolicy? = some ap →
     (if Cst.satisfiedWithEffect eff cp req es then some cp.id else none)
       = Spec.satisfiedWithEffect eff ap req es := by
+  intro htrans
   obtain ⟨p⟩ := cp
   have htrans' := htrans
   simp only [Cst.Policy.toPolicy?, Cst.PolicyImpl.toPolicy?, bind, Option.bind_eq_some_iff,
-    Option.some.injEq] at htrans'
-  obtain ⟨e0, he0, ⟨ps, acts, rs⟩, hsc, conds, hconds, heq⟩ := htrans'
+    Option.ite_none_right_eq_some, Option.some.injEq] at htrans'
+  obtain ⟨e0, he0, ⟨ps, acts, rs⟩, hsc, conds, hconds, _, heq⟩ := htrans'
   have heffeq : e0 = ap.effect := by
     have := congrArg Spec.Policy.effect heq; simpa using this
   have heff : Cst.Ident.toEffect? p.effect = some ap.effect := by
@@ -209,11 +211,12 @@ theorem translation_is_strongly_complete (cps : Cst.Policies) (req : Request) (e
 /-- Translating a sound CST policy slice yields a sound AST policy slice. -/
 theorem cst_sound_slice_translates
     {req : Request} {entities : Entities} {slice policies : Cst.Policies}
-    {sps aps : Spec.Policies}
-    (hsound : Cst.IsSoundPolicySlice req entities slice policies)
-    (hsps : slice.toPolicies? = some sps)
-    (haps : policies.toPolicies? = some aps) :
+    {sps aps : Spec.Policies} :
+    Cst.IsSoundPolicySlice req entities slice policies →
+    slice.toPolicies? = some sps →
+    policies.toPolicies? = some aps →
     IsSoundPolicySlice req entities sps aps := by
+  intros hsound hsps haps
   obtain ⟨hsub, hrest⟩ := hsound
   have hfs := toPolicies?_forall₂ hsps
   have hfp := toPolicies?_forall₂ haps
@@ -323,12 +326,13 @@ a scope-based slice of a collection of CST policies as it does for the original
 policies.
 -/
 theorem Cst.isAuthorized_eq_for_scope_based_policy_slice
-    (request : Request) (entities : Entities) (policies : Cst.Policies)
-    (htrans : (policies.toPolicies?).isSome) :
+    (request : Request) (entities : Entities) (policies : Cst.Policies) :
+    policies.toPolicies?.isSome →
     ∃ (hwf : ∀ policy ∈ policies.ps, (Cst.prVars? policy).isSome),
     Cst.isAuthorized request entities
       (Cst.BoundAnalysis.slice Cst.scopeAnalysis request entities policies hwf) =
     Cst.isAuthorized request entities policies := by
+  intro htrans
   exists (policies_translation_success_prVars_isSome htrans)
   obtain ⟨aps, htrans'⟩ := Option.isSome_iff_exists.mp htrans
   have hslice := cst_slice_chooses_same_policies' request entities htrans'

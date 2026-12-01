@@ -169,7 +169,12 @@ public def Primary.collectErrors (e : Primary) (req : Request) (es : Entities) :
   match e with
   | .expr ex  => ((ex.collectErrors req es).1, evalres.2)
   | .eList xs => ((collectExprList xs req es).1, evalres.2)
-  | .rInits r => (collectRInits r req es, evalres.2)
+  | .rInits r =>
+    -- Duplicate keys are rejected by the translator but not by the evaluator.
+    let dupErrs := match r.mapM (·.attr.toAttr?) with
+      | some ks => if ks.Nodup then ∅ else Set.singleton (Error.cstError .translationError)
+      | none    => ∅
+    (collectRInits r req es ∪ dupErrs, evalres.2)
   | .literal _ | .name _ | .ref _ | .slot _ => evalres
 termination_by sizeOf e
 decreasing_by all_goals simp_wf
@@ -212,7 +217,20 @@ public def Member.collectAccessors
               else
                 (Set.singleton (Error.cstError .arityError) ∪ argErrs ∪ (Member.collectAccessors none rest req es).1, none)
           | none =>
-              (Set.singleton (Error.cstError .unsupportedError) ∪ argErrs ∪ (Member.collectAccessors none rest req es).1, none)
+              match m.toCedarExtMethod? with
+              | some xfn =>
+                  let ec := collectExprList args req es
+                  let step : CollectResult :=
+                    match head with
+                    | some hv =>
+                        if ec.2.all Option.isSome
+                        then CollectResult.ofResult (call xfn (hv :: ec.2.filterMap id))
+                        else (∅, none)
+                    | none => (∅, none)
+                  let rst := Member.collectAccessors step.2 rest req es
+                  (argErrs ∪ step.1 ∪ rst.1, rst.2)
+              | none =>
+                  (Set.singleton (Error.cstError .unsupportedError) ∪ argErrs ∪ (Member.collectAccessors none rest req es).1, none)
   | .field i :: rest =>
       match Ident.toUnreservedString? i with
       | none =>
@@ -244,7 +262,7 @@ public def Member.collectErrors (e : Member) (req : Request) (es : Entities) : C
   match e with
   | { item := .name { path := [], name := .idIdent s _ }, access := .call args :: rest } =>
       let ec := collectExprList args req es
-      match s.toCedarExtFun? with
+      match s.toCedarExtFunction? with
       | none =>
           (Set.singleton (Error.cstError .unsupportedError) ∪ ec.1 ∪ (Member.collectAccessors none rest req es).1, none)
       | some xfn =>
@@ -364,6 +382,8 @@ public def PolicyImpl.collectErrors (p : PolicyImpl) (req : Request) (es : Entit
    | some _ => ∅
    | none   => Set.singleton (Error.cstError .translationError))
   ∪ (if scopeValid? p.vars then ∅
+     else Set.singleton (Error.cstError .translationError))
+  ∪ (if annotationsValid? p.annotations then ∅
      else Set.singleton (Error.cstError .translationError))
   ∪ collectConds p.conds req es
 

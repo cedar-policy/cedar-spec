@@ -112,8 +112,8 @@ theorem policy_translation_success_prVars_isSome
   obtain ⟨ap, hap⟩ := Option.isSome_iff_exists.mp htrans
   obtain ⟨p⟩ := cp
   simp only [Cst.Policy.toPolicy?, Cst.PolicyImpl.toPolicy?, bind, Option.bind_eq_some_iff,
-    Option.some.injEq] at hap
-  obtain ⟨eff, heff, ⟨ps, acts, rs⟩, hsc, conds, hconds, _⟩ := hap
+    Option.ite_none_right_eq_some, Option.some.injEq] at hap
+  obtain ⟨eff, heff, ⟨ps, acts, rs⟩, hsc, conds, hconds, _, _⟩ := hap
   match hvars : p.vars, hsc with
   | [a, b, c], hsc =>
     simp only [extractScope?, bind, Option.bind_eq_some_iff] at hsc
@@ -215,8 +215,8 @@ theorem translation_preserves_scopeAnalysis'
   Cst.scopeAnalysis cp h = scopeAnalysis ap := by
   obtain ⟨p⟩ := cp
   simp only [Cst.Policy.toPolicy?, Cst.PolicyImpl.toPolicy?, bind, Option.bind_eq_some_iff,
-    Option.some.injEq] at htrans
-  obtain ⟨eff, heff, ⟨ps, acts, rs⟩, hsc, conds, hconds, hap⟩ := htrans
+    Option.ite_none_right_eq_some, Option.some.injEq] at htrans
+  obtain ⟨eff, heff, ⟨ps, acts, rs⟩, hsc, conds, hconds, _, hap⟩ := htrans
   match hvars : p.vars, hsc with
   | [a, b, c], hsc =>
     simp only [extractScope?, bind, Option.bind_eq_some_iff] at hsc

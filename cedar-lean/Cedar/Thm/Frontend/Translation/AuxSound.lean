@@ -610,12 +610,13 @@ theorem addExpr_toAttrs_toHasRhs {e : Cst.AddExpr} {attrs : List Attr} :
                   have htus : String.toUnreservedCedarId? s = some s := by
                     have := Cst.toUnreservedCedarId_some_eq hhh
                     subst this; exact hhh
+                  have hnr := Cst.toUnreservedCedarId_some_ne_reserved htus
                   refine ⟨.inr (s :: fields), ?_⟩
                   simp [Cst.AddExpr.toHasRhs?, Cst.Primary.toExprOrSpecial?,
                         Cst.Name.toVar?, Cst.Name.toAName?,
                         Cst.Name.toAName?,
                         Cst.Ident.toUnrestrictedString?,
-                        htus, Cst.constructAttrs?, hcaeq]
+                        htus, hnr, Cst.constructAttrs?, hcaeq]
                 | idTrue | idFalse | idPermit | idForbid | idWhen | idUnless
                 | idIn | idHas | idLike | idIs | idIf | idThen | idElse =>
                   simp [Cst.Ident.toHasHead?] at hhh
@@ -973,6 +974,56 @@ theorem memberAux_toExpr_eq
             simp [Cst.memberAux, Cst.memberAuxA, memberAuxB_field_index]
             cases Cst.memberAuxB (Expr.getAttr (.var v) (Cst.Ident.toString id)) (.index id2 :: rest2) <;> rfl
 
+/-- Equality analog of `mapM_eval_agrees`: given per-element *equality* of AST
+    and CST evaluation, the two `mapM`s are equal (error or `ok`). -/
+theorem mapM_eval_eq
+    (req : Request) (es : Entities) :
+    ∀ (xs : List Cst.Expr) (aes : List Expr),
+      xs.mapM₁ (fun x => x.val.toAExpr?) = some aes →
+      (∀ x ∈ xs, ∀ ax,
+        x.toAExpr? = some ax →
+        evaluate ax req es = x.evaluate req es) →
+      aes.mapM (fun a => evaluate a req es) = xs.mapM (fun x => x.evaluate req es) := by
+  intro xs aes htrans hperElt
+  rw [List.mapM₁_eq_mapM (fun (x : Cst.Expr) => x.toAExpr?)] at htrans
+  induction xs generalizing aes with
+  | nil =>
+    simp [List.mapM_nil] at htrans
+    subst htrans
+    simp [List.mapM_nil]
+  | cons hd tl ih =>
+    simp [List.mapM_cons, Option.bind_eq_some_iff] at htrans
+    obtain ⟨ahd, hahd, atl, hatl, haes⟩ := htrans
+    subst haes
+    have hhd_eq := hperElt hd List.mem_cons_self ahd hahd
+    have htl_perElt : ∀ x ∈ tl, ∀ ax,
+        x.toAExpr? = some ax →
+        evaluate ax req es = x.evaluate req es := by
+      intro x hx ax hax
+      exact hperElt x (List.mem_cons_of_mem _ hx) ax hax
+    have ih' := ih atl hatl htl_perElt
+    simp only [List.mapM_cons]
+    rw [hhd_eq, ih']
+
+/-- `toAExprs?` is `mapM` of `toAExpr?`. -/
+theorem toAExprs?_eq_mapM (args : List Cst.Expr) :
+    Cst.Expr.toAExprs? args = args.mapM (fun ce => ce.toAExpr?) := by
+  induction args with
+  | nil => simp [Cst.Expr.toAExprs?, List.mapM_nil]
+  | cons ce rest ih => simp [Cst.Expr.toAExprs?, List.mapM_cons, ih]
+
+/-- Argument-list agreement (evaluation equality): evaluating the AST args
+    equals evaluating the CST args. -/
+theorem toAExprs?_eval_eq {req : Request} {es : Entities}
+    (args : List Cst.Expr) (xs : List Expr)
+    (htr : Cst.Expr.toAExprs? args = some xs)
+    (harg : ∀ ce ∈ args, ∀ ax, ce.toAExpr? = some ax →
+      evaluate ax req es = ce.evaluate req es) :
+    xs.mapM (fun a => evaluate a req es) = args.mapM (fun ce => ce.evaluate req es) := by
+  apply mapM_eval_eq req es args xs ?_ harg
+  simp only [List.mapM₁_eq_mapM (fun ce : Cst.Expr => ce.toAExpr?), ← toAExprs?_eq_mapM]
+  exact htr
+
 /-- When a method-call translation's receiver errors, the method application
     propagates the head error *unchanged*. -/
 private theorem toMeth?_eval_error_eq
@@ -984,7 +1035,14 @@ private theorem toMeth?_eval_error_eq
   cases id with
   | idIdent s hs_kw =>
     cases hop : s.toCedarMethodOp? with
-    | none => simp [Cst.Ident.toMeth?, hop] at hm
+    | none =>
+      cases hx : s.toCedarExtMethod? with
+      | none => simp [Cst.Ident.toMeth?, hop, hx] at hm
+      | some xfn =>
+        simp [Cst.Ident.toMeth?, hop, hx] at hm
+        subst hm
+        simp [evaluate, List.mapM₁_eq_mapM (evaluate · req es), List.mapM_cons, herr, bind,
+          Except.bind]
     | some op =>
       cases op with
       | inl bop =>
@@ -1138,10 +1196,11 @@ theorem evalAccessors_eq
       obtain ⟨s, hs, rfl⟩ := ha_ast
       subst hrest
       have hs_eq : s0 = s := Cst.toUnreservedCedarId_some_eq hs
+      subst hs_eq
       rw [memberAuxB_field_nil] at hb
       have hev : Cst.Member.evalAccessors head [.field (.idIdent s0 hs0)] req es
                = (do let hv ← Spec.getAttr head s0 es; Cst.Member.evalAccessors hv [] req es) := by
-        simp [Cst.Member.evalAccessors]
+        simp [Cst.Member.evalAccessors, Cst.Ident.toUnreservedString?, hs]
       have hstep : evaluate (Expr.getAttr headExpr s0) req es
                    = Spec.getAttr head s0 es := by
         simp [evaluate, hhead, bind, Except.bind]
@@ -1169,7 +1228,31 @@ theorem evalAccessors_eq
       obtain ⟨xs, hxs, rfl⟩ := ha2_ast
       rw [memberAuxB_field_call] at hb
       cases hop : s.toCedarMethodOp? with
-      | none => simp [Cst.Ident.toMeth?, hop] at hb
+      | none =>
+        cases hx : s.toCedarExtMethod? with
+        | none => simp [Cst.Ident.toMeth?, hop, hx] at hb
+        | some xfn =>
+          simp only [Cst.Ident.toMeth?, hop, hx] at hb
+          have hargs : ∀ ce ∈ args, ∀ ax, ce.toAExpr? = some ax →
+              evaluate ax req es = ce.evaluate req es := fun ce hce ax hax =>
+            harg ce (by
+              have := List.sizeOf_lt_of_mem hce
+              simp only [List.cons.sizeOf_spec, Cst.MemAccess.call.sizeOf_spec]; omega) ax hax
+          have hmap := toAExprs?_eval_eq args xs hxs hargs
+          have hstep : evaluate (Expr.call xfn (headExpr :: xs)) req es
+                       = (do let argVals ← args.mapM (·.evaluate req es); call xfn (head :: argVals)) := by
+            simp only [evaluate, List.mapM₁_eq_mapM (evaluate · req es), List.mapM_cons, hhead, hmap]
+            simp [bind, Except.bind, pure, Except.pure]
+            cases args.mapM (·.evaluate req es) <;> rfl
+          have hev : Cst.Member.evalAccessors head (.field (.idIdent s hs0) :: .call args :: rest2) req es
+                   = (do let hv ← (do let argVals ← args.mapM (·.evaluate req es); call xfn (head :: argVals));
+                         Cst.Member.evalAccessors hv rest2 req es) := by
+            simp [Cst.Member.evalAccessors, Cst.Ident.toUnreservedString?, hs, hop, hx, bind_assoc]
+          rw [hev]
+          exact evalAccessors_step_eq hstep hb
+            (fun hv' hge => evalAccessors_eq rest2 rest2_ast (.call xfn (headExpr :: xs)) bexp hv'
+              hrest2 hb hge (fun ce hsz => harg ce (Nat.lt_trans hsz
+                (by simp only [List.cons.sizeOf_spec, Cst.MemAccess.call.sizeOf_spec]; omega))))
       | some op =>
         cases op with
         | inl bop =>
@@ -1193,7 +1276,7 @@ theorem evalAccessors_eq
               have hev : Cst.Member.evalAccessors head (.field (.idIdent s hs0) :: .call [arg] :: rest2) req es
                        = (do let hv ← (do let argVal ← arg.evaluate req es; apply₂ bop head argVal es);
                              Cst.Member.evalAccessors hv rest2 req es) := by
-                simp [Cst.Member.evalAccessors, hop, bind_assoc]
+                simp [Cst.Member.evalAccessors, Cst.Ident.toUnreservedString?, hs, hop, bind_assoc]
               rw [hev]
               exact evalAccessors_step_eq hstep hb
                 (fun hv' hge => evalAccessors_eq rest2 rest2_ast (.binaryApp bop headExpr ax) bexp hv'
@@ -1212,7 +1295,7 @@ theorem evalAccessors_eq
               simp [evaluate, hhead, bind, Except.bind]
             have hev : Cst.Member.evalAccessors head (.field (.idIdent s hs0) :: .call [] :: rest2) req es
                      = (do let hv ← apply₁ uop head; Cst.Member.evalAccessors hv rest2 req es) := by
-              simp [Cst.Member.evalAccessors, hop, bind, Except.bind]
+              simp [Cst.Member.evalAccessors, Cst.Ident.toUnreservedString?, hs, hop, bind, Except.bind]
             rw [hev]
             exact evalAccessors_step_eq hstep hb
               (fun hv' hge => evalAccessors_eq rest2 rest2_ast (.unaryApp uop headExpr) bexp hv'
@@ -1227,11 +1310,13 @@ theorem evalAccessors_eq
     | idIdent s0 hs0 =>
       simp only [Cst.MemAccess.toAstAccessor?, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at ha_ast
       obtain ⟨s, hs, rfl⟩ := ha_ast
+      have hs_eq : s0 = s := Cst.toUnreservedCedarId_some_eq hs
+      subst hs_eq
       obtain ⟨id2, r2, htl_shape⟩ := mapM_toAst_field_head htl
       rw [htl_shape, memberAuxB_field_field, ← htl_shape] at hb
       have hev : Cst.Member.evalAccessors head (.field (.idIdent s0 hs0) :: .field i2 :: rest2) req es
                = (do let hv ← getAttr head s0 es; Cst.Member.evalAccessors hv (.field i2 :: rest2) req es) := by
-        simp [Cst.Member.evalAccessors]
+        simp [Cst.Member.evalAccessors, hs]
       have hstep : evaluate (Expr.getAttr headExpr (s0)) req es
                    = getAttr head s0 es := by
         simp [evaluate, hhead, bind, Except.bind]
@@ -1248,11 +1333,13 @@ theorem evalAccessors_eq
     | idIdent s0 hs0 =>
       simp only [Cst.MemAccess.toAstAccessor?, Option.bind_eq_bind, Option.bind_eq_some_iff, Option.some.injEq] at ha_ast
       obtain ⟨s, hs, rfl⟩ := ha_ast
+      have hs_eq : s0 = s := Cst.toUnreservedCedarId_some_eq hs
+      subst hs_eq
       obtain ⟨id2, r2, htl_shape⟩ := mapM_toAst_index_head htl
       rw [htl_shape, memberAuxB_field_index, ← htl_shape] at hb
       have hev : Cst.Member.evalAccessors head (.field (.idIdent s0 hs0) :: .index ex2 :: rest2) req es
                = (do let hv ← getAttr head s0 es; Cst.Member.evalAccessors hv (.index ex2 :: rest2) req es) := by
-        simp [Cst.Member.evalAccessors]
+        simp [Cst.Member.evalAccessors, hs]
       have hstep : evaluate (Expr.getAttr headExpr (s0)) req es
                    = getAttr head s0 es := by
         simp [evaluate, hhead,  bind, Except.bind]
@@ -1268,7 +1355,7 @@ decreasing_by all_goals (simp_wf <;> omega)
     syntactically `.name ⟨[], .idIdent s⟩`. -/
 theorem toExprOrSpecial_name_func {item : Cst.Primary} {an : Spec.Name}
     (h : item.toExprOrSpecial? = some (.name an))
-    (hp : an.path = []) (hf : an.id.toCedarExtFun?.isSome) :
+    (hp : an.path = []) (hf : an.id.toCedarExtFunction?.isSome) :
     ∃ s h, item = .name { path := [], name := .idIdent s h } := by
   cases item with
   | name n =>
@@ -1287,7 +1374,7 @@ theorem toExprOrSpecial_name_func {item : Cst.Primary} {an : Spec.Name}
       subst hp
       cases nname with
       | idIdent s hs_kw => exact ⟨s, hs_kw, rfl⟩
-      | _ => exact absurd hf (by simp [Cst.Ident.toString, String.toCedarExtFun?])
+      | _ => exact absurd hf (by simp [Cst.Ident.toString, String.toCedarExtFunction?])
   | literal l =>
     cases l <;>
       simp [Cst.Primary.toExprOrSpecial?, Cst.Literal.toExprOrSpecial?,
@@ -1794,56 +1881,6 @@ theorem mapM_eval_agrees
           (ih' atlvs).mp hev_atl
         rw [hev_tl]
 
-/-- Equality analog of `mapM_eval_agrees`: given per-element *equality* of AST
-    and CST evaluation, the two `mapM`s are equal (error or `ok`). -/
-theorem mapM_eval_eq
-    (req : Request) (es : Entities) :
-    ∀ (xs : List Cst.Expr) (aes : List Expr),
-      xs.mapM₁ (fun x => x.val.toAExpr?) = some aes →
-      (∀ x ∈ xs, ∀ ax,
-        x.toAExpr? = some ax →
-        evaluate ax req es = x.evaluate req es) →
-      aes.mapM (fun a => evaluate a req es) = xs.mapM (fun x => x.evaluate req es) := by
-  intro xs aes htrans hperElt
-  rw [List.mapM₁_eq_mapM (fun (x : Cst.Expr) => x.toAExpr?)] at htrans
-  induction xs generalizing aes with
-  | nil =>
-    simp [List.mapM_nil] at htrans
-    subst htrans
-    simp [List.mapM_nil]
-  | cons hd tl ih =>
-    simp [List.mapM_cons, Option.bind_eq_some_iff] at htrans
-    obtain ⟨ahd, hahd, atl, hatl, haes⟩ := htrans
-    subst haes
-    have hhd_eq := hperElt hd List.mem_cons_self ahd hahd
-    have htl_perElt : ∀ x ∈ tl, ∀ ax,
-        x.toAExpr? = some ax →
-        evaluate ax req es = x.evaluate req es := by
-      intro x hx ax hax
-      exact hperElt x (List.mem_cons_of_mem _ hx) ax hax
-    have ih' := ih atl hatl htl_perElt
-    simp only [List.mapM_cons]
-    rw [hhd_eq, ih']
-
-/-- `toAExprs?` is `mapM` of `toAExpr?`. -/
-theorem toAExprs?_eq_mapM (args : List Cst.Expr) :
-    Cst.Expr.toAExprs? args = args.mapM (fun ce => ce.toAExpr?) := by
-  induction args with
-  | nil => simp [Cst.Expr.toAExprs?, List.mapM_nil]
-  | cons ce rest ih => simp [Cst.Expr.toAExprs?, List.mapM_cons, ih]
-
-/-- Argument-list agreement (evaluation equality): evaluating the AST args
-    equals evaluating the CST args. -/
-theorem toAExprs?_eval_eq {req : Request} {es : Entities}
-    (args : List Cst.Expr) (xs : List Expr)
-    (htr : Cst.Expr.toAExprs? args = some xs)
-    (harg : ∀ ce ∈ args, ∀ ax, ce.toAExpr? = some ax →
-      evaluate ax req es = ce.evaluate req es) :
-    xs.mapM (fun a => evaluate a req es) = args.mapM (fun ce => ce.evaluate req es) := by
-  apply mapM_eval_eq req es args xs ?_ harg
-  simp only [List.mapM₁_eq_mapM (fun ce : Cst.Expr => ce.toAExpr?), ← toAExprs?_eq_mapM]
-  exact htr
-
 /- Lifting round-trips and entity-UID translation agreement -/
 
 /- For Primary's rInits (record) case -/
@@ -1871,6 +1908,7 @@ theorem Cst.Primary.toAttr?_consistent (p : Cst.Primary) :
               Cst.Name.toAName?, Cst.Name.toAName?,
               Cst.Ident.toUnrestrictedString?, Cst.ExprOrSpecial.toValidAttr?,
               Cst.varToString]
+      all_goals split <;> simp [Cst.ExprOrSpecial.toValidAttr?]
     | cons hd tl =>
       simp only [Cst.Primary.toAttr?, Cst.Primary.toExprOrSpecial?, Cst.Name.toVar?,
         List.isEmpty_cons, Bool.not_false, ite_true]
@@ -1897,8 +1935,10 @@ theorem Cst.Primary.toAttr?_consistent (p : Cst.Primary) :
     simp [Cst.Primary.toAttr?, Cst.Primary.toExprOrSpecial?, Option.bind]
     cases (es.mapM₁ (fun x => x.val.toAExpr?)) <;> simp [Cst.ExprOrSpecial.toValidAttr?]
   | rInits r =>
-    simp [Cst.Primary.toAttr?, Cst.Primary.toExprOrSpecial?, Option.bind]
-    cases (Cst.rInitsToMap? r) <;> simp [Cst.ExprOrSpecial.toValidAttr?]
+    simp only [Cst.Primary.toAttr?, Cst.Primary.toExprOrSpecial?]
+    cases Cst.rInitsToMap? r with
+    | none => rfl
+    | some m => by_cases h : (m.map Prod.fst).Nodup <;> simp [h, Cst.ExprOrSpecial.toValidAttr?]
   | slot _ =>
     simp [Cst.Primary.toAttr?, Cst.Primary.toExprOrSpecial?]
 /-- The CST-native record-key attribute extractor on an `Expr` agrees with the
@@ -2033,10 +2073,24 @@ theorem Cst.Expr.toAttr?_consistent (e : Cst.Expr) :
                       repeat' split
                       all_goals simp [Cst.ExprOrSpecial.toValidAttr?, Option.bind_assoc]
                   | nBang n =>
-                    have hL : Cst.Expr.toAttr? (.expr ⟨.edOr o⟩) = none := by
-                      simp [Cst.Expr.toAttr?, hoe, hae, hrel, hext, hax, hmx, hop]
-                    rw [hL]
-                    simp [Cst.ExprOrSpecial.toValidAttr?, Option.bind_assoc]
+                    by_cases hn : n = 0
+                    · subst hn
+                      cases hacc : ae.initial.initial.item.access with
+                      | nil =>
+                        have hL : Cst.Expr.toAttr? (.expr ⟨.edOr o⟩)
+                            = Cst.Primary.toAttr? ae.initial.initial.item.item := by
+                          simp [Cst.Expr.toAttr?, hoe, hae, hrel, hext, hax, hmx, hacc, hop]
+                        rw [hL, Cst.Member.toExprOrSpecial?, hacc]
+                        simp [List.mapM_nil, Cst.memberAuxA, Cst.memberAux, Cst.Primary.toAttr?_consistent]
+                      | cons hd tl =>
+                        have hL : Cst.Expr.toAttr? (.expr ⟨.edOr o⟩) = none := by
+                          simp [Cst.Expr.toAttr?, hoe, hae, hrel, hext, hax, hmx, hacc]
+                        rw [hL]
+                        exact (member_nonempty_validAttr (by rw [hacc]; simp)).symm
+                    · have hL : Cst.Expr.toAttr? (.expr ⟨.edOr o⟩) = none := by
+                        simp [Cst.Expr.toAttr?, hoe, hae, hrel, hext, hax, hmx, hop, hn]
+                      rw [hL]
+                      simp [Cst.ExprOrSpecial.toValidAttr?, Option.bind_assoc]
 
 
 /-- Record-level bridge (evaluation equality): when `rInitsToMap? r = some map`,
@@ -2734,8 +2788,8 @@ theorem toPolicy?_id_eq {cp : Cst.Policy} {ap : Spec.Policy} :
   intro h
   obtain ⟨p⟩ := cp
   simp only [Cst.Policy.toPolicy?, Cst.PolicyImpl.toPolicy?, bind, Option.bind_eq_some_iff,
-    Option.some.injEq] at h
-  obtain ⟨eff, heff, ⟨ps, acts, rs⟩, hsc, conds, hconds, heq⟩ := h
+    Option.ite_none_right_eq_some, Option.some.injEq] at h
+  obtain ⟨eff, heff, ⟨ps, acts, rs⟩, hsc, conds, hconds, _, heq⟩ := h
   simp only [← heq, Cst.Policy.id]
 
 /-- `filterMap` congruence across two lists related pointwise. -/

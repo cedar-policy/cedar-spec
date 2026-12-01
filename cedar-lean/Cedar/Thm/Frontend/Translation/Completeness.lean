@@ -278,6 +278,19 @@ theorem rInitsToMap?_complete (r : List Cst.RecInit)
     obtain ⟨mtl, hmtl⟩ := ih (fun x hx => h x (List.mem_cons_of_mem _ hx))
     exact ⟨(attr, aval) :: mtl, by simp [rInitsToMap?, heos, hvalid, haval, hmtl]⟩
 
+-- The keys of a translated record are the CST record keys.
+theorem rInitsToMap?_keys {r : List Cst.RecInit} {map : List (Attr × Expr)} :
+    rInitsToMap? r = some map → r.mapM (·.attr.toAttr?) = some (map.map Prod.fst) := by
+  induction r generalizing map with
+  | nil => intro h; simp [rInitsToMap?] at h; subst h; simp
+  | cons ri rs ih =>
+    intro h
+    simp [rInitsToMap?, Option.bind_eq_some_iff] at h
+    obtain ⟨eos, heos, attr, hattr, v, hv, rest, hrest, rfl⟩ := h
+    have hkey : ri.attr.toAttr? = some attr := by
+      rw [Cedar.Thm.Cst.Expr.toAttr?_consistent, heos]; simpa using hattr
+    simp [List.mapM_cons, hkey, ih hrest]
+
 /-- `toUnreservedString?` succeeds only on an (unreserved) `.idIdent`. -/
 theorem toUnreservedString?_some {i : Cst.Ident} {s : String}
     (h : Ident.toUnreservedString? i = some s) : ∃ hk, i = .idIdent s hk := by
@@ -326,15 +339,20 @@ theorem Cst.Primary.collect_complete {e : Cst.Primary} {req : Request} {es : Ent
     simp [Cst.Primary.toExprOrSpecial?, List.mapM₁_eq_mapM (fun x : Cst.Expr => x.toAExpr?), haes]
   | .rInits r =>
     unfold Cst.Primary.collectErrors at h
+    obtain ⟨hinits, hdup⟩ := (noCstError_union _ _).mpr h
     have htr : ∀ ri ∈ r, ri.attr.toAttr?.isSome ∧ ri.value.toAExpr?.isSome := by
       intro ri hri
-      obtain ⟨hkey, hval⟩ := collectRInits_no_cst r req es h ri hri
+      obtain ⟨hkey, hval⟩ := collectRInits_no_cst r req es hinits ri hri
       refine ⟨hkey, ?_⟩
       obtain ⟨_, _, heosv, haev⟩ := Cst.Expr.collect_complete hval
       simp [Cst.Expr.toAExpr?, heosv, haev]
     obtain ⟨map, hmap⟩ := rInitsToMap?_complete r htr
+    have hnodup : (map.map Prod.fst).Nodup := by
+      simp only [rInitsToMap?_keys hmap] at hdup
+      by_contra hc
+      simp [hc, noCstError_singleton, Error.isCstError] at hdup
     refine ⟨.expr (.record map), .record map, ?_, by simp [ExprOrSpecial.toExpr?]⟩
-    simp [Cst.Primary.toExprOrSpecial?, hmap]
+    simp [Cst.Primary.toExprOrSpecial?, hmap, hnodup]
   | .slot _ =>
     unfold Cst.Primary.collectErrors at h
     have hev := (noCstError_ofResult _).mp h
@@ -452,10 +470,30 @@ theorem Cst.Member.collectAccessors_complete
       have ⟨hk, hii⟩ := toUnreservedString?_some hi
       cases hop : m.toCedarMethodOp? with
       | none =>
-        simp only [hi, hop] at h
-        obtain ⟨hab, _⟩ := (noCstError_union _ _).mpr h
-        obtain ⟨hs, _⟩ := (noCstError_union _ _).mpr hab
-        rw [noCstError_singleton] at hs; simp [Error.isCstError] at hs
+        cases hx : m.toCedarExtMethod? with
+        | none =>
+          simp only [hi, hop, hx] at h
+          obtain ⟨hab, _⟩ := (noCstError_union _ _).mpr h
+          obtain ⟨hs, _⟩ := (noCstError_union _ _).mpr hab
+          rw [noCstError_singleton] at hs; simp [Error.isCstError] at hs
+        | some xfn =>
+          simp only [hi, hop, hx] at h
+          obtain ⟨hab, hrst⟩ := (noCstError_union _ _).mpr h
+          obtain ⟨hargErrs, _⟩ := (noCstError_union _ _).mpr hab
+          have hxsA : ∀ x ∈ args, x.toAExpr?.isSome := by
+            intro x hxa
+            obtain ⟨_, _, ea, fa⟩ :=
+              Cst.Expr.collect_complete (collectExprList_no_cst args req es hargErrs x hxa)
+            simp [Cst.Expr.toAExpr?, ea, fa]
+          obtain ⟨xs, hxs⟩ := list_toAExpr_complete args hxsA
+          obtain ⟨rest_ast, hrest_ast, hnc, hmemb⟩ := Cst.Member.collectAccessors_complete _ rest hrst
+          subst hii
+          refine ⟨.field (.idIdent m hk) :: .call xs :: rest_ast, ?_, by simp, ?_⟩
+          · rw [List.mapM_cons, List.mapM_cons]
+            simp [Cst.MemAccess.toAstAccessor?, hi, Cedar.Thm.toAExprs?_eq_mapM, hxs, hrest_ast]
+          · intro he
+            obtain ⟨r, hr⟩ := hmemb (Expr.call xfn (he :: xs))
+            exact ⟨r, by simp only [memberAuxB, Cst.Ident.toMeth?, hop, hx]; exact hr⟩
       | some mop =>
         cases mop with
         | inl bop =>
@@ -575,7 +613,9 @@ decreasing_by
   all_goals (try subst_vars)
   all_goals (
     try simp only [List.cons.sizeOf_spec]
-    omega)
+    first
+    | omega
+    | (have := List.sizeOf_lt_of_mem (by assumption : _ ∈ _); omega))
 
 theorem Cst.Member.collect_complete {e : Cst.Member} {req : Request} {es : Entities} :
     noCstError (e.collectErrors req es).1 →
@@ -584,7 +624,7 @@ theorem Cst.Member.collect_complete {e : Cst.Member} {req : Request} {es : Entit
   unfold Cst.Member.collectErrors at h
   split at h
   case h_1 s hkw args rest =>
-    cases hfn : s.toCedarExtFun? with
+    cases hfn : s.toCedarExtFunction? with
     | none =>
       simp only [hfn] at h
       obtain ⟨hab, _⟩ := (noCstError_union _ _).mpr h
@@ -602,8 +642,9 @@ theorem Cst.Member.collect_complete {e : Cst.Member} {req : Request} {es : Entit
       obtain ⟨rest_ast, hrest, _, hmemb⟩ := Cst.Member.collectAccessors_complete _ rest hrst
       obtain ⟨r, hr⟩ := hmemb (.call xfn xs)
       refine ⟨.expr r, r, ?_, by simp [ExprOrSpecial.toExpr?]⟩
+      have hnr := toCedarExtFunction?_some_ne_reserved hfn
       unfold Cst.Member.toExprOrSpecial?
-      simp [Cst.Primary.toExprOrSpecial?, Cst.Name.toVar?,
+      simp [Cst.Primary.toExprOrSpecial?, Cst.Name.toVar?, hnr,
         List.isEmpty_nil, Cst.Name.toAName?, Name.toAName?,
         Ident.toUnrestrictedString?,
         List.mapM_cons, Cst.MemAccess.toAstAccessor?, Cedar.Thm.toAExprs?_eq_mapM, hxs, hrest,
@@ -642,6 +683,9 @@ theorem Cst.Unary.collect_complete {e : Cst.Unary} {req : Request} {es : Entitie
   | none =>
     exact ⟨eos_i, ae_i, by simp [Cst.Unary.toExprOrSpecial?, hop, heos_i], hae_i⟩
   | some (.nBang n) =>
+    by_cases hn0 : n = 0
+    · subst hn0
+      exact ⟨eos_i, ae_i, by simp [Cst.Unary.toExprOrSpecial?, hop, heos_i], hae_i⟩
     exact ⟨.expr (bangN ae_i n.toNat), bangN ae_i n.toNat,
            by simp [Cst.Unary.toExprOrSpecial?, hop, heos_i, hae_i],
            by simp [ExprOrSpecial.toExpr?]⟩
@@ -1014,8 +1058,13 @@ theorem policyImpl_collect_complete (p : Cst.PolicyImpl) (req : Request) (es : E
     noCstError (Cst.PolicyImpl.collectErrors p req es) → p.toPolicy?.isSome := by
   intro h
   unfold Cst.PolicyImpl.collectErrors at h
-  obtain ⟨hab, hconds⟩ := (noCstError_union _ _).mpr h
+  obtain ⟨habc, hconds⟩ := (noCstError_union _ _).mpr h
+  obtain ⟨hab, hann⟩ := (noCstError_union _ _).mpr habc
   obtain ⟨heff, hscope⟩ := (noCstError_union _ _).mpr hab
+  have hannV : Cst.annotationsValid? p.annotations = true := by
+    cases hav : Cst.annotationsValid? p.annotations with
+    | true => rfl
+    | false => simp [hav, noCstError_singleton, Error.isCstError] at hann
   have heffS : ∃ ef, Ident.toEffect? p.effect = some ef := by
     cases hef : Ident.toEffect? p.effect with
     | some ef => exact ⟨ef, rfl⟩
@@ -1032,7 +1081,7 @@ theorem policyImpl_collect_complete (p : Cst.PolicyImpl) (req : Request) (es : E
   obtain ⟨cs, hcs⟩ := collectConds_complete p.conds req es hconds
   obtain ⟨ef, hef⟩ := heffS
   obtain ⟨⟨psc, asc, rsc⟩, hsc⟩ := hscopeS
-  simp [Cst.PolicyImpl.toPolicy?, hef, hsc, hcs]
+  simp [Cst.PolicyImpl.toPolicy?, hef, hsc, hcs, hannV]
 
 theorem policy_collect_complete (p : Cst.Policy) (req : Request) (es : Entities) :
     noCstError (Cst.Policy.collectErrors p req es) → p.toPolicy?.isSome := by

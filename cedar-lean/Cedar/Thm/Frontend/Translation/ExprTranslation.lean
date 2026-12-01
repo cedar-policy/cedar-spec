@@ -162,7 +162,7 @@ theorem Cst.Primary.toAExpr?_sound
   | rInits r =>
     intro hprim aexp heos
     simp [Cst.Primary.toExprOrSpecial?, Option.bind_eq_some_iff] at hprim
-    obtain ⟨map, hmap, heq⟩ := hprim
+    obtain ⟨map, hmap, _, heq⟩ := hprim
     rw [← heq] at heos
     simp  [Cst.ExprOrSpecial.toExpr?] at heos
     rw [← heos]
@@ -207,10 +207,13 @@ theorem Cst.Member.toAExpr?_sound
   unfold Cst.Member.evaluate
   split
   case h_1 _ s _ args rest =>
+    by_cases hres : s = Cst.reservedId
+    · simp [Cst.Primary.toExprOrSpecial?, Cst.Name.toVar?, Cst.Name.toAName?,
+        Cst.Ident.toUnrestrictedString?, hres] at hitem
     simp only [Cst.Primary.toExprOrSpecial?, Cst.Name.toVar?, Cst.Name.toAName?,
       Cst.Name.toAName?,
       Cst.Ident.toUnrestrictedString?, List.isEmpty_nil, Bool.not_true, Bool.false_eq_true,
-      reduceIte, Option.pure_def, List.mapM_nil, Option.bind_eq_bind, Option.bind_some,
+      hres, reduceIte, Option.pure_def, List.mapM_nil, Option.bind_eq_bind, Option.bind_some,
       Option.some.injEq] at hitem
     subst hitem
     rw [List.mapM_cons] at haccs
@@ -225,7 +228,7 @@ theorem Cst.Member.toAExpr?_sound
         have := List.sizeOf_lt_of_mem hce
         simp only [Cst.MemAccess.call.sizeOf_spec,
           List.cons.sizeOf_spec]; omega) ax hax
-    cases hfn : s.toCedarExtFun? with
+    cases hfn : s.toCedarExtFunction? with
     | none =>
       have htf : Cst.toFunc? { id := s, path := [] } xs = none := by
         simp [Cst.toFunc?, hfn]
@@ -301,8 +304,8 @@ theorem Cst.Member.toAExpr?_sound
                 split at hfunc
                 · rename_i hcond
                   have hpath : an.path = [] := List.isEmpty_iff.mp hcond
-                  have hfn : an.id.toCedarExtFun?.isSome := by
-                    cases hxfn : an.id.toCedarExtFun? with
+                  have hfn : an.id.toCedarExtFunction?.isSome := by
+                    cases hxfn : an.id.toCedarExtFunction? with
                     | none => rw [hxfn] at hfunc; simp at hfunc
                     | some xfn => simp
                   obtain ⟨ss, hss_kw, hs⟩ := toExprOrSpecial_name_func hitem hpath hfn
@@ -346,6 +349,10 @@ theorem Cst.Unary.toAExpr?_sound
     simp [Cst.Unary.evaluate, hop]
     exact Cst.Member.toAExpr?_sound hu aexp heos
   | some (.nBang n) =>
+    by_cases hn0 : n = 0
+    · simp [hn0, Cst.Unary.toExprOrSpecial?, hop] at hu
+      simp [Cst.Unary.evaluate, hop, hn0]
+      exact Cst.Member.toAExpr?_sound hu aexp heos
     simp [Cst.Unary.toExprOrSpecial?, hop] at hu
     simp [Cst.Unary.evaluate, hop]
     cases hitem_trans : u.item.toExprOrSpecial? with

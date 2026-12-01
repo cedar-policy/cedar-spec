@@ -94,16 +94,19 @@ public def oneArg? (args : List Spec.Expr) : Option Spec.Expr :=
   | _ => none
 
 public def toFunc? (n : Spec.Name) (args : List Spec.Expr) : Option Spec.Expr := do
-  if n.path.isEmpty then (.call · args) <$> n.id.toCedarExtFun? else none
+  if n.path.isEmpty then (.call · args) <$> n.id.toCedarExtFunction? else none
 
 -- Remember to check that id is unreserved
 public def Ident.toMeth? (id : Ident) (recv : Spec.Expr) (args : List Spec.Expr) : Option Spec.Expr :=
   match id with
-  | .idIdent s _ => do
-    let op ← s.toCedarMethodOp?
-    match op with
-    | .inl bop => let arg ← oneArg? args; some (.binaryApp bop recv arg)
-    | .inr uop => if args.isEmpty then some (.unaryApp uop recv) else none
+  | .idIdent s _ =>
+    match s.toCedarMethodOp? with
+    | some (.inl bop) => do let arg ← oneArg? args; some (.binaryApp bop recv arg)
+    | some (.inr uop) => if args.isEmpty then some (.unaryApp uop recv) else none
+    | none => do
+      -- An extension method takes the receiver as its first argument.
+      let xfn ← s.toCedarExtMethod?
+      some (.call xfn (recv :: args))
   | _ => none
 
 
@@ -281,7 +284,8 @@ public def Primary.toExprOrSpecial? (e : Primary) : Option ExprOrSpecial :=
     some (.expr (.set aes))
   | .rInits r => do
     let map ← rInitsToMap? r
-    some (.expr (.record map))
+    -- Like Rust's `ExprBuilder::record`, reject duplicate keys.
+    if (map.map Prod.fst).Nodup then some (.expr (.record map)) else none
 termination_by (sizeOf e, 0)
 decreasing_by
   all_goals simp_wf
@@ -314,7 +318,9 @@ public def Member.toAExpr? (e : Member) : Option Spec.Expr := do
 public def Unary.toExprOrSpecial? (e : Unary) : Option ExprOrSpecial :=
   match e.op with
   | none => e.item.toExprOrSpecial?
-  | some (.nDash 0) => e.item.toExprOrSpecial?
+  -- Like Rust, zero negations leave the operand unchanged (including its
+  -- `ExprOrSpecial` shape).
+  | some (.nBang 0) | some (.nDash 0) => e.item.toExprOrSpecial?
   | some (.nBang n) => do
     let eos ← e.item.toExprOrSpecial?
     let expr ← eos.toExpr?
@@ -709,7 +715,9 @@ public def PolicyImpl.toPolicy? (p : PolicyImpl) : Option Spec.Policy := do
   let effect ← Ident.toEffect? p.effect
   let (ps, as, rs) ← extractScope? p.vars
   let conds ← toConditions? p.conds
-  some {id := p.id, effect := effect, principalScope := ps, actionScope := as, resourceScope := rs, condition := conds}
+  if annotationsValid? p.annotations then
+    some {id := p.id, effect := effect, principalScope := ps, actionScope := as, resourceScope := rs, condition := conds}
+  else none
 
 public def Policy.toPolicy? : Policy → Option Spec.Policy
   | .policy p => p.toPolicy?

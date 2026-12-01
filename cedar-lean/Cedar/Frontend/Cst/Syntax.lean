@@ -53,7 +53,9 @@ public def keywords : List String :=
    "permit", "forbid", "when", "unless", "in", "has", "like", "is",
    "if", "then", "else"]
 
---- "__cedar"] TODO: the __cedar identifier
+/-- The identifier reserved for Cedar's internal use. It can be lexed as an identifier, but
+    the CST-to-AST translation rejects it wherever Rust's `ast::Id::is_reserved` does. -/
+public def reservedId : String := "__cedar"
 
 -- Identifiers of the Cedar language, including special ones
 public inductive Ident where

@@ -38,8 +38,8 @@ public def Ident.toUnreservedString? : Ident → Option String
 /-- Convert an identifier to its string form, accepting variable/keyword
     identifiers that are valid as (parts of) entity-type names but rejecting
     the reserved keywords (`true`, `false`, `in`, `has`, `like`, `is`, `if`,
-    `then`, `else`). Shared by the translator (`Name.toAName?`) and the
-    evaluator. -/
+    `then`, `else`) and `reservedId`. Shared by the translator (`Name.toAName?`)
+    and the evaluator. -/
 public def Ident.toUnrestrictedString? : Ident → Option String
   | .idPrincipal => some "principal"
   | .idAction => some "action"
@@ -49,7 +49,7 @@ public def Ident.toUnrestrictedString? : Ident → Option String
   | .idForbid => some "forbid"
   | .idWhen => some "when"
   | .idUnless => some "unless"
-  | .idIdent s _ => some s
+  | .idIdent s _ => if s = reservedId then none else some s
   | _ => none
 
 /-- Convert a CST name to an AST entity-type `Name`, failing if any component
@@ -80,18 +80,24 @@ public def Ident.toConditionKind? : Ident → Option Spec.ConditionKind
   | .idUnless => some .unless
   | _ => none
 
+/-- Extract a string literal from a CST expression, without unescaping it. Like
+    Rust's `into_string_literal`, the expression must be a bare string literal: no
+    operators other than a no-op `!0`/`-0`, no extended chains, no member accesses,
+    no parentheses. -/
 public def Expr.toStringLiteral? : Expr → Option String
-  | .expr e => match e.expr with
-    | .edIf _ _ _ => none
-    | .edOr e => match e.initial.initial with
-      | .rHas _ _ => none
-      | .rLike _ _ => none
-      | .rCommon i _ => match i.initial.initial.item.item with
-        | .literal l => match l with
-          | .liStr s => some s
-          | _ => none
-        | _ => none
-      | .rIsIn _ _ _ => none
+  | .expr ⟨.edIf _ _ _⟩ => none
+  | .expr ⟨.edOr o⟩ =>
+    if !o.extended.isEmpty || !o.initial.extended.isEmpty then none
+    else match o.initial.initial with
+      | .rCommon ae ext =>
+        if !ext.isEmpty || !ae.extended.isEmpty || !ae.initial.extended.isEmpty
+            || !ae.initial.initial.item.access.isEmpty then none
+        else match ae.initial.initial.op, ae.initial.initial.item.item with
+          | none, .literal (.liStr s)
+          | some (.nBang 0), .literal (.liStr s)
+          | some (.nDash 0), .literal (.liStr s) => some s
+          | _, _ => none
+      | _ => none
 
 public def Expr.toUnescapedStringLiteral? (e : Expr) : Option String := do
   let s ← Expr.toStringLiteral? e
@@ -99,14 +105,15 @@ public def Expr.toUnescapedStringLiteral? (e : Expr) : Option String := do
 
 -- Only Literal.liStr s is allowed
 -- Mirrors the translator's `Cst.AddExpr.toPattern?`: the unary `op` may be
--- `none` or `some (.nDash 0)` (a structural no-op that the translator allows).
+-- `none`, `some (.nBang 0)` or `some (.nDash 0)` (structural no-ops that the
+-- translator allows).
 public def AddExpr.toPatternString? (e : AddExpr) : Option String :=
   if !e.extended.isEmpty then none else
   let mult := e.initial
   if !mult.extended.isEmpty then none else
   let unary := mult.initial
   match unary.op with
-  | some (.nDash 0) | none =>
+  | some (.nBang 0) | some (.nDash 0) | none =>
     let member := unary.item
     if !member.access.isEmpty then none else
     let item := member.item
@@ -122,7 +129,7 @@ public def AddExpr.toEntityTypeName? (e : AddExpr) : Option Spec.EntityType :=
   if !mult.extended.isEmpty then none else
   let unary := mult.initial
   match unary.op with
-  | some (.nDash 0) | none =>
+  | some (.nBang 0) | some (.nDash 0) | none =>
     let member := unary.item
     if !member.access.isEmpty then none else
     match member.item with
@@ -152,7 +159,7 @@ public def Primary.toAttr? (p : Primary) : Option Spec.Attr :=
 
 /-- Extract a record-key attribute name from a CST expression, without
     translating it: the key must be a "bare" primary (no operators other than a
-    no-op `-0`, no extended chains, no member accesses) that is a string literal
+    no-op `!0`/`-0`, no extended chains, no member accesses) that is a string literal
     or an identifier name.  This matches the keys the translator accepts. -/
 public def Expr.toAttr? (e : Expr) : Option Spec.Attr :=
   match e with
@@ -165,9 +172,19 @@ public def Expr.toAttr? (e : Expr) : Option Spec.Attr :=
             || !ae.initial.initial.item.access.isEmpty then none
         else match ae.initial.initial.op with
           | none            => Primary.toAttr? ae.initial.initial.item.item
+          | some (.nBang 0) => Primary.toAttr? ae.initial.initial.item.item
           | some (.nDash 0) => Primary.toAttr? ae.initial.initial.item.item
           | _               => none
       | _ => none
+
+/-- Validity of a policy's annotations, mirroring Rust's `get_ast_annotations`:
+    the keys are distinct and the values unescape. The AST policy does not keep
+    annotations, so the translator only checks them. -/
+public def annotationsValid? (as : List Annotation) : Bool :=
+  decide (as.map (·.name.toString)).Nodup &&
+  as.all (fun a => match a.value with
+    | none => true
+    | some (.string s) => (unescape? s).isSome)
 
 -- Head string for a name appearing at the start of a `has` field chain.
 -- Mirrors the translator's two paths:
