@@ -963,12 +963,12 @@ def parseResidualReauthorizationRequest (req: ByteArray):
 --------------------------------- Cedar Policy Parsing ---------------------------------
 
 /--
-  Full Lean policy-parsing pipeline: `String → lexer → parse → CST → Spec.Policies`.
+  Full Lean policy-parsing pipeline: `String → parseStr → CST → Spec.Policies`.
+  `parseStr` lexes and parses in one pass without building the token list.
   Returns `some` iff the input lexes, parses, and translates to an AST.
 -/
 def parsePoliciesPipeline (input : String) : Option Spec.Policies := do
-  let toks ← (Cedar.Frontend.Parsers.PolicyLexer.tokenize input).toOption
-  let cst ← Cedar.Frontend.Parsers.PolicyParser.parse toks
+  let cst ← PolicyParser.parseStr input
   Cedar.Frontend.Cst.Policies.toPoliciesWithIds? cst
 
 /--

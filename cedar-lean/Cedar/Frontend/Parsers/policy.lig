@@ -95,12 +95,13 @@ def stripStringQuotes (value : String) : String :=
   eof => { Tok.EOF }
 }
 %option compress_tables
+%option parseStr
 %start policies
 %%
 
 -- Policies := { Policy }
 policies :: Policies
-  | ps=list(policy)                              { Policies.mk ps }
+  | ps=list(policy)                              { Policies.mk ps.toList }
 -- Annotation := '@' AnyIdent ('(' Str ')')?
 annotation :: Annotation
   | AT key=any_ident                            { Annotation.mk key none }
@@ -109,7 +110,7 @@ annotation :: Annotation
 -- Policy := Annotation* AnyIdent '(' Comma<VariableDef> ')' Cond* ';'
 policy :: Policy
   | annotations=list(annotation) effect=any_ident LPAREN variables=variable_def_list RPAREN conds=list(cond) SEMICOLON
-      { Policy.policy (PolicyImpl.mk "" annotations effect variables conds) }
+      { Policy.policy (PolicyImpl.mk "" annotations.toList effect variables conds.toList) }
 
 -- Comma<VariableDef>, including an optional trailing comma
 variable_def_list :: List VariableDef
@@ -162,7 +163,7 @@ and_tail :: List Relation
 -- Relation := Add (RelOp Add)* | Add has Add | Add like Add | Add is Add (in Add)?
 relation :: Relation
   | target=add HAS field=add                    { Relation.rHas target field }
-  | target=add HAS IF access=list(mem_access)    { Relation.rHas target (AddExpr.ofMember (Member.mk (Primary.name (Name.mk [] .idIf)) access)) }
+  | target=add HAS IF access=list(mem_access)    { Relation.rHas target (AddExpr.ofMember (Member.mk (Primary.name (Name.mk [] .idIf)) access.toList)) }
   | target=add LIKE pattern=add                 { Relation.rLike target pattern }
   | target=add IS entityType=add inEntity=opt_in_add
       { Relation.rIsIn target entityType inEntity }
@@ -228,7 +229,7 @@ dash_more :: Unit
 
 -- Member := Primary MemAccess*
 member :: Member
-  | item=primary access=list(mem_access)         { Member.mk item access }
+  | item=primary access=list(mem_access)         { Member.mk item access.toList }
 mem_access :: MemAccess
   | DOT field=any_ident                         { MemAccess.field field }
   | LPAREN args=expr_list RPAREN                { MemAccess.call args }
