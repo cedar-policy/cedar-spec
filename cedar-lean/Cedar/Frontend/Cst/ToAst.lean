@@ -200,6 +200,9 @@ public def constructExprRel (op : RelOp) (e₁ e₂ : Spec.Expr) : Spec.Expr :=
   | .rNotEq => .unaryApp .not (.binaryApp .eq e₁ e₂)
   | .rEq => .binaryApp .eq e₁ e₂
   | .rIn => .binaryApp .mem e₁ e₂
+  -- Unreachable: `Relation.toExprOrSpecial?` rejects `rInvalidSingleEq` before
+  -- calling this. Kept only to make the match exhaustive.
+  | .rInvalidSingleEq => .binaryApp .eq e₁ e₂
 
 public def constructAttrsAux? : List MemAccess → Option (List String)
   | [] => some []
@@ -340,6 +343,9 @@ public def Unary.toExprOrSpecial? (e : Unary) : Option ExprOrSpecial :=
       let eos ← e.item.toExprOrSpecial?
       let expr ← eos.toExpr?
       some (ExprOrSpecial.expr (dashN expr n.toNat))
+  -- Too many `!`/`-` prefixes: reject (matches Rust `UnaryOpLimit`).
+  | some .nOverBang => none
+  | some .nOverDash => none
 termination_by (sizeOf e, 0)
 decreasing_by
   all_goals (cases e; simp only [Unary.mk.sizeOf_spec]; omega)
@@ -444,9 +450,13 @@ public def Relation.toExprOrSpecial? : Relation → Option ExprOrSpecial
     match extended with
     | [] => some first
     | (op, x) :: _ =>
-      let first ← first.toExpr?
-      let second ← x.toAExpr?
-      some (.expr (constructExprRel op first second))
+      match op with
+      -- `=` is always invalid; reject before folding (matches Rust `InvalidSingleEq`).
+      | .rInvalidSingleEq => none
+      | _ =>
+        let first ← first.toExpr?
+        let second ← x.toAExpr?
+        some (.expr (constructExprRel op first second))
   | .rHas target field => do
     let maybe_target ← target.toAExpr?
     let maybe_fields ← field.toHasRhs?
@@ -724,3 +734,25 @@ public def Policy.toPolicy? : Policy → Option Spec.Policy
     Templates are not supported yet: a policy containing a slot does not translate. -/
 public def Policies.toPolicies? (ps : Policies) : Option Spec.Policies := do
   ps.ps.mapM Policy.toPolicy?
+
+/--
+  Assign positional policy IDs `policy0`, `policy1`, ... to a list of policies,
+  overwriting whatever id each policy currently carries.
+
+  This matches Cedar's Rust parser, which assigns IDs purely by position at
+  CST->AST conversion (`cst_to_ast.rs`, `with_generated_policyids`:
+  `format!("policy{count}")`) and does *not* derive the id from any `@id`
+  annotation. The Lean policy parser leaves every policy's id empty (`""`), so
+  this step is required for the parsed policy set to match Rust's ids.
+-/
+public def assignPositionalIds (ps : Spec.Policies) : Spec.Policies :=
+  ps.zipIdx.map (fun (p, i) => { p with id := s!"policy{i}" })
+
+/--
+  Convert `cst::Policies` to `Spec.Policies`, assigning positional policy IDs
+  (`policy0`, `policy1`, ...) as Cedar's Rust parser does. This is the form a
+  pure-Lean tool (CLI or FFI) should use so that policy IDs match Rust.
+-/
+public def Policies.toPoliciesWithIds? (ps : Policies) : Option Spec.Policies := do
+  let policies ← ps.toPolicies?
+  some (assignPositionalIds policies)
