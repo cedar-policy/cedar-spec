@@ -524,7 +524,10 @@ public def Cond.toExpr (c : Cond) : Expr :=
   match c.kind with
   | .idWhen => c.body
   | .idUnless => Expr.not c.body
-  | _ => Expr.tt
+  | _ =>
+    -- a condition kind other than `when` or `unless` is not valid;
+    -- `ff` makes the policy unsatisfiable rather than dropping the clause
+    Expr.ff
 
 -- The `effect` field is not considered in this translation
 public def PolicyImpl.toExpr (p : PolicyImpl) : Expr :=

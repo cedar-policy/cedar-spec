@@ -102,6 +102,14 @@ public def CollectResult.ofResult : Result Value → CollectResult
   | .ok v    => (∅, some v)
   | .error e => (Set.singleton e, none)
 
+/-- Whether `e` is a negated literal of magnitude `Int64.MAX + 1`, like
+    `-9223372036854775808`. Such a unary translates to `Int64.MIN`, although its
+    literal operand does not fit in `Int64` on its own. -/
+public def Unary.isMinIntLit (e : Unary) : Bool :=
+  match e.op, Member.toLit? e.item with
+  | some (.nDash n), some (.liNum x) => n != 0 && x.toNat == (Int64.MAX + 1).toNat
+  | _, _ => false
+
 mutual
 
 public def collectExprList (xs : List Expr) (req : Request) (es : Entities) :
@@ -282,7 +290,8 @@ decreasing_by all_goals (simp_wf; omega)
 public def Unary.collectErrors (e : Unary) (req : Request) (es : Entities) : CollectResult :=
   let evalres := CollectResult.ofResult (e.evaluate req es)
   let itemerrs := e.item.collectErrors req es
-  (evalres.1 ∪ itemerrs.1, evalres.2)
+  -- the operand's overflow error does not apply to `-9223372036854775808`
+  (evalres.1 ∪ (if e.isMinIntLit then ∅ else itemerrs.1), evalres.2)
 termination_by sizeOf e
 decreasing_by all_goals (cases e; simp_wf; omega)
 

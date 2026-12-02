@@ -66,6 +66,12 @@ public def errorPolicies (policies : Policies) (req : Spec.Request) (entities : 
 
   One way of understanding `Cedar.Thm.Frontend.translation_is_sound` is that this authorizer agrees
   with the spec when the translation succeeds.
+
+  Rust rejects a policy that does not translate to the AST (`Policies.toPolicies?` returns `none`),
+  so this authorizer does not model Cedar on untranslatable policies. Policies with an invalid
+  effect, a scope constraint `is T` with an operator other than `in`, or a condition kind other
+  than `when` or `unless` are never satisfied. Other untranslatable policies, such as policies with
+  invalid annotations, can still be satisfied. `Policies.collectErrors` reports translation errors.
 -/
 public def isAuthorized (req : Spec.Request) (entities : Spec.Entities) (policies : Policies) : Spec.Response :=
   let forbids := satisfiedPolicies .forbid policies req entities

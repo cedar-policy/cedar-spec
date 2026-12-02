@@ -684,7 +684,29 @@ theorem Cst.Unary.collect_complete {e : Cst.Unary} {req : Request} {es : Entitie
     ∃ eos ae, e.toExprOrSpecial? = some eos ∧ eos.toExpr? = some ae := by
   intro h
   unfold Cst.Unary.collectErrors at h
-  obtain ⟨hev, hitem⟩ := (noCstError_union _ _).mpr h
+  obtain ⟨hev, hitem'⟩ := (noCstError_union _ _).mpr h
+  by_cases hmin : e.isMinIntLit
+  · -- `-9223372036854775808`: translates to `Int64.MIN` without the operand's IH.
+    unfold Cst.Unary.isMinIntLit at hmin
+    split at hmin
+    · rename_i n x hop hlit
+      simp only [Bool.and_eq_true, bne_iff_ne, ne_eq, beq_iff_eq] at hmin
+      obtain ⟨hn0, hx⟩ := hmin
+      have hcmp : compare x.toNat (Int64.MAX + 1).toNat = .eq := by
+        rw [hx]; exact Nat.compare_eq_eq.mpr rfl
+      refine ⟨.expr (dashN (Expr.lit (.int (Int64.MIN).toInt64)) (n-1).toNat),
+              dashN (Expr.lit (.int (Int64.MIN).toInt64)) (n-1).toNat, ?_,
+              by simp [ExprOrSpecial.toExpr?]⟩
+      unfold Cst.Unary.toExprOrSpecial?
+      rw [hop]
+      split
+      · simp_all
+      · simp_all
+      · rename_i hz; simp at hz; exact absurd hz hn0
+      · simp_all
+      · rename_i heq; cases heq; simp [hlit, hcmp]
+    · exact absurd hmin (by simp)
+  have hitem : noCstError (e.item.collectErrors req es).1 := by simpa [hmin] using hitem'
   obtain ⟨eos_i, ae_i, heos_i, hae_i⟩ := Cst.Member.collect_complete hitem
   match hop : e.op with
   | none =>
