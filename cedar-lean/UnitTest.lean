@@ -22,4 +22,5 @@ import UnitTest.Levels
 import UnitTest.Main
 import UnitTest.Proto
 import UnitTest.TPE
+import UnitTest.TypedCompiler
 import UnitTest.Run

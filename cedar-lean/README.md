@@ -57,6 +57,16 @@ Definitional symbolic compiler ([`Cedar/SymCC/`](Cedar/SymCC/))
 * `SymCC.Authorizer.isAuthorized` returns the result of compiling the authorization semantics of a set of policies to an SMT term.
 * See [`Cedar/SymCC.lean`](Cedar/SymCC.lean) for other key definitions and how they are used to formulate SMT queries.
 
+`Cedar.SymCC.compileTyped` accepts a `TypedExpr` and uses its annotations to compile
+empty set literals, including empty sets nested inside other expressions.
+`compileTyped_eq_compile` proves agreement with `compile` for the existing
+`TypedExpr.WellTyped` judgment. The typed compiler also has separate empty-set
+evaluation and well-formedness proofs in
+[`Cedar/Thm/SymCC/TypedCompiler.lean`](Cedar/Thm/SymCC/TypedCompiler.lean).
+The existing well-typedness judgment still excludes empty set literals; converting
+TPE residuals and extending the typing and correctness results to all such
+residuals are further steps.
+
 ## Verified properties
 
 Basic authorization theorems ([`Cedar/Thm/Authorization.lean`](Cedar/Thm/Authorization.lean))
