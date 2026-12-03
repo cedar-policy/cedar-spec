@@ -27,6 +27,7 @@ import Cedar.Thm.Data.Control
 
 import Cedar.Thm.TPE.Soundness.Basic
 import Cedar.Thm.TPE.PreservesTypeOf
+import Cedar.Thm.TPE.State
 
 namespace Cedar.Thm
 
@@ -119,6 +120,37 @@ theorem try_decide_has_residual_sound
       case h_2 => simp at hdec
   case h_3 => simp at hdec
 
+/-- The type-based reductions only ever decide `false`. -/
+theorem tryDecideHasResidual_false {env : TypeEnv} {r : Residual} {a : Attr} {v : Value}
+  (hdec : TPE.tryDecideHasResidual env r a = .some v) : v = .prim (.bool false) := by
+  unfold TPE.tryDecideHasResidual at hdec
+  repeat' split at hdec
+  all_goals simp_all
+
+/-- Whenever `decideHasAttr` decides `has`, concrete evaluation agrees. -/
+theorem decideHasAttr_sound
+  {env : TypeEnv} {req : Request} {es : Entities} {preq : PartialRequest} {pes : PartialEntities}
+  {r : Residual} {a : Attr} {b : Bool}
+  (hwf : InstanceOfWellFormedEnvironment req es env)
+  (href : RequestAndEntitiesRefine req es preq pes)
+  (hwt : Residual.WellTyped env r)
+  (hd : TPE.decideHasAttr env preq r a pes = .some b) :
+  ∃ v, r.evaluate req es = .ok v ∧ Spec.hasAttr v a es = .ok (.prim (.bool b))
+:= by
+  unfold TPE.decideHasAttr at hd
+  split at hd
+  case h_1 hdec =>
+    obtain ⟨v, hev, hha⟩ := try_decide_has_residual_sound hwf hwt hdec
+    rw [tryDecideHasResidual_false hdec] at hha
+    simp_all
+  case h_2 =>
+    obtain ⟨v, hev, hha⟩ := hasAttr_of_state_known (a := a) hwf href hwt
+      (by intro h; simp [h, AttrState.decideExists?] at hd)
+    refine ⟨v, hev, ?_⟩
+    rw [hha]
+    generalize attrStateAt env preq pes r a = s at hd ⊢
+    cases s <;> simp_all [AttrState.decideExists?, AttrState.exists?]
+
 theorem partial_evaluate_is_sound_has_attr
 {env : TypeEnv}
 {x₁ : Residual}
@@ -141,37 +173,12 @@ theorem partial_evaluate_is_sound_has_attr
     rcases to_option_right_err hᵢ₁ with ⟨_, hᵢ₁⟩
     simp [Residual.evaluate, hᵢ₁, Except.toOption]
   split
-  case h_1 hdec =>
-    have hwt' := partial_eval_preserves_well_typed h₂ h₄ hwt
-    have ⟨v, hev, hres⟩ := try_decide_has_residual_sound h₂ hwt' hdec
-    have hev₁ : Except.toOption (x₁.evaluate req es) = some v := by
-      rw [hᵢ₁, hev]; rfl
-    rw [to_option_some] at hev₁
-    simp [Residual.evaluate, hev₁, hres, Except.toOption]
-  case h_2 =>
-  split
-  case _ heq =>
-    simp [TPE.attrsOf] at heq
-    split at heq
-    case _ heq₁ =>
-      simp only [Option.some.injEq] at heq
-      simp [heq₁, Residual.evaluate] at hᵢ₁
-      replace hᵢ₁ := to_option_right_ok' hᵢ₁
-      simp [Residual.evaluate, hᵢ₁, Spec.hasAttr, Spec.attrsOf, Except.toOption, heq]
-    case _ uid _ heq₁ =>
-      simp [heq₁, Residual.evaluate] at hᵢ₁
-      replace hᵢ₁ := to_option_right_ok' hᵢ₁
-      simp [Residual.evaluate, hᵢ₁, Spec.hasAttr, Spec.attrsOf, Except.toOption]
-      simp [PartialEntities.attrs, PartialEntities.get, Option.bind_eq_some_iff] at heq
-      rcases heq with ⟨data, heq₂, heq₃⟩
-      simp [RequestAndEntitiesRefine, EntitiesRefine] at h₄
-      rcases h₄ with ⟨_, h₄⟩
-      specialize h₄ uid data heq₂
-      rcases h₄ with ⟨_, h₄₁, h₄₂, _⟩
-      simp only [heq₃, PartialIsValid.some_inv] at h₄₂
-      subst h₄₂
-      simp [Entities.attrsOrEmpty, h₄₁]
-    case _ => cases heq
+  case h_1 hd =>
+    obtain ⟨v, hev, hhas⟩ :=
+      decideHasAttr_sound h₂ h₄ (partial_eval_preserves_well_typed h₂ h₄ hwt) hd
+    rw [hev] at hᵢ₁
+    replace hᵢ₁ := to_option_right_ok' hᵢ₁
+    simp [Residual.evaluate, hᵢ₁, hhas, Except.toOption]
   case _ =>
     simp [Residual.evaluate]
     exact to_option_eq_do₁ (λ x => Spec.hasAttr x attr es) hᵢ₁

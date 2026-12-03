@@ -189,9 +189,9 @@ mod test {
     unsafe extern "C" {}
 
     use cedar_policy::{
-        Context, Entities, EntityTypeName, EntityUid, PartialEntities, PartialEntity,
-        PartialEntityUid, PartialRequest, Policy, PolicyId, PolicySet, RestrictedExpression,
-        Schema,
+        Context, Entities, EntityTypeName, EntityUid, PartialAttribute, PartialContext,
+        PartialEntities, PartialEntity, PartialEntityUid, PartialRecord, PartialRequest, Policy,
+        PolicyId, PolicySet, RestrictedExpression, Schema,
     };
     use cool_asserts::assert_matches;
 
@@ -204,6 +204,20 @@ mod test {
     use cedar_policy_core::ast::{EntityUID, Value, Var};
     use cedar_policy_core::tpe::residual::{Residual, ResidualKind};
     use cedar_policy_core::validator::types::{EntityKind, EntityLUB, Type};
+
+    fn partial_attrs<const N: usize>(
+        attrs: [(smol_str::SmolStr, RestrictedExpression); N],
+    ) -> PartialRecord {
+        PartialRecord::new(
+            attrs
+                .into_iter()
+                .map(|(key, value)| (key.to_string(), PartialAttribute::value(value))),
+        )
+    }
+
+    fn empty_record() -> PartialRecord {
+        PartialRecord::new(Vec::<(String, PartialAttribute)>::new())
+    }
 
     /// Helper to compare Rust and Lean TPE responses: decision, policy categorizations,
     /// and residual expressions (via PST comparison).
@@ -485,12 +499,18 @@ mod test {
             ),
         ])
         .unwrap();
-        let request =
-            PartialRequest::new(principal, action, resource, Some(context), &schema).unwrap();
+        let request = PartialRequest::new(
+            principal,
+            action.clone(),
+            resource,
+            PartialContext::from_concrete(&context, &action, &schema).unwrap(),
+            &schema,
+        )
+        .unwrap();
 
         let account = PartialEntity::new(
             EntityUid::from_str(r#"Account::"checking""#).unwrap(),
-            Some(BTreeMap::from([
+            Some(partial_attrs([
                 ("balance".into(), RestrictedExpression::new_long(10000)),
                 (
                     "owner".into(),
@@ -498,13 +518,13 @@ mod test {
                 ),
             ])),
             Some(HashSet::new()),
-            Some(BTreeMap::new()),
+            Some(empty_record()),
             &schema,
         )
         .unwrap();
         let user = PartialEntity::new(
             EntityUid::from_str(r#"User::"alice""#).unwrap(),
-            Some(BTreeMap::from([
+            Some(partial_attrs([
                 (
                     "name".into(),
                     RestrictedExpression::new_string("Alice".into()),
@@ -515,7 +535,7 @@ mod test {
                 r#"Account::"checking""#,
             )
             .unwrap()])),
-            Some(BTreeMap::new()),
+            Some(empty_record()),
             &schema,
         )
         .unwrap();
@@ -567,12 +587,18 @@ mod test {
             ),
         ])
         .unwrap();
-        let request =
-            PartialRequest::new(principal, action, resource, Some(context), &schema).unwrap();
+        let request = PartialRequest::new(
+            principal,
+            action.clone(),
+            resource,
+            PartialContext::from_concrete(&context, &action, &schema).unwrap(),
+            &schema,
+        )
+        .unwrap();
 
         let user = PartialEntity::new(
             EntityUid::from_str(r#"User::"alice""#).unwrap(),
-            Some(BTreeMap::from([
+            Some(partial_attrs([
                 (
                     "name".into(),
                     RestrictedExpression::new_string("Alice".into()),
@@ -580,7 +606,7 @@ mod test {
                 ("age".into(), RestrictedExpression::new_long(30)),
             ])),
             Some(HashSet::new()),
-            Some(BTreeMap::new()),
+            Some(empty_record()),
             &schema,
         )
         .unwrap();
@@ -621,11 +647,18 @@ mod test {
         let resource =
             PartialEntityUid::from_concrete(EntityUid::from_str(r#"Account::"checking""#).unwrap());
         // No context → unknown
-        let request = PartialRequest::new(principal, action, resource, None, &schema).unwrap();
+        let request = PartialRequest::new(
+            principal,
+            action,
+            resource,
+            PartialContext::unknown(),
+            &schema,
+        )
+        .unwrap();
 
         let account = PartialEntity::new(
             EntityUid::from_str(r#"Account::"checking""#).unwrap(),
-            Some(BTreeMap::from([
+            Some(partial_attrs([
                 ("balance".into(), RestrictedExpression::new_long(10000)),
                 (
                     "owner".into(),
@@ -633,13 +666,13 @@ mod test {
                 ),
             ])),
             Some(HashSet::new()),
-            Some(BTreeMap::new()),
+            Some(empty_record()),
             &schema,
         )
         .unwrap();
         let user = PartialEntity::new(
             EntityUid::from_str(r#"User::"alice""#).unwrap(),
-            Some(BTreeMap::from([
+            Some(partial_attrs([
                 (
                     "name".into(),
                     RestrictedExpression::new_string("Alice".into()),
@@ -650,7 +683,7 @@ mod test {
                 r#"Account::"checking""#,
             )
             .unwrap()])),
-            Some(BTreeMap::new()),
+            Some(empty_record()),
             &schema,
         )
         .unwrap();
@@ -698,12 +731,18 @@ mod test {
             ),
         ])
         .unwrap();
-        let request =
-            PartialRequest::new(principal, action, resource, Some(context), &schema).unwrap();
+        let request = PartialRequest::new(
+            principal,
+            action.clone(),
+            resource,
+            PartialContext::from_concrete(&context, &action, &schema).unwrap(),
+            &schema,
+        )
+        .unwrap();
 
         let user = PartialEntity::new(
             EntityUid::from_str(r#"User::"alice""#).unwrap(),
-            Some(BTreeMap::from([
+            Some(partial_attrs([
                 (
                     "name".into(),
                     RestrictedExpression::new_string("Alice".into()),
@@ -714,7 +753,7 @@ mod test {
                 r#"Account::"checking""#,
             )
             .unwrap()])),
-            Some(BTreeMap::new()),
+            Some(empty_record()),
             &schema,
         )
         .unwrap();
@@ -723,7 +762,7 @@ mod test {
             EntityUid::from_str(r#"Account::"checking""#).unwrap(),
             None, // unknown attrs
             Some(HashSet::new()),
-            Some(BTreeMap::new()),
+            Some(empty_record()),
             &schema,
         )
         .unwrap();
@@ -793,11 +832,18 @@ mod test {
         let resource =
             PartialEntityUid::from_concrete(EntityUid::from_str(r#"Account::"checking""#).unwrap());
         // Unknown context
-        let request = PartialRequest::new(principal, action, resource, None, &schema).unwrap();
+        let request = PartialRequest::new(
+            principal,
+            action,
+            resource,
+            PartialContext::unknown(),
+            &schema,
+        )
+        .unwrap();
 
         let account = PartialEntity::new(
             EntityUid::from_str(r#"Account::"checking""#).unwrap(),
-            Some(BTreeMap::from([
+            Some(partial_attrs([
                 ("balance".into(), RestrictedExpression::new_long(10000)),
                 (
                     "owner".into(),
@@ -805,13 +851,13 @@ mod test {
                 ),
             ])),
             Some(HashSet::new()),
-            Some(BTreeMap::new()),
+            Some(empty_record()),
             &schema,
         )
         .unwrap();
         let user = PartialEntity::new(
             EntityUid::from_str(r#"User::"alice""#).unwrap(),
-            Some(BTreeMap::from([
+            Some(partial_attrs([
                 (
                     "name".into(),
                     RestrictedExpression::new_string("Alice".into()),
@@ -822,7 +868,7 @@ mod test {
                 r#"Account::"checking""#,
             )
             .unwrap()])),
-            Some(BTreeMap::new()),
+            Some(empty_record()),
             &schema,
         )
         .unwrap();
@@ -873,6 +919,86 @@ mod test {
         assert_eq!(lean_resp.decision, None);
         // 4 policies → 4 residuals
         assert_eq!(lean_resp.residuals.len(), 4);
+    }
+
+    /// Attribute states written as `partial` markers, including in a nested record and in the
+    /// context, reach Lean intact
+    #[test]
+    fn test_is_authorized_partial_attr_states() {
+        let schema = Schema::from_cedarschema_str(
+            r#"
+            entity User = { name: String, nick?: String, meta: { level: Long, tag?: String } };
+            entity Doc;
+            action view appliesTo {
+                principal: [User],
+                resource: [Doc],
+                context: { level: Long, mfa?: Bool }
+            };
+        "#,
+        )
+        .unwrap()
+        .0;
+        let marker = |arg| serde_json::json!({ "__extn": { "fn": "partial", "arg": arg } });
+        let entities = PartialEntities::from_json_value(
+            serde_json::json!([
+                {
+                    "uid": { "type": "User", "id": "alice" },
+                    "attrs": {
+                        "name": "Alice",
+                        "nick": marker("absent"),
+                        "meta": { "level": 5, "tag": marker("present") },
+                    },
+                    "parents": [],
+                },
+                { "uid": { "type": "Doc", "id": "d" }, "attrs": {}, "parents": [] },
+            ]),
+            &schema,
+        )
+        .unwrap();
+        let action = EntityUid::from_str(r#"Action::"view""#).unwrap();
+        let context = PartialContext::from_json_value(
+            serde_json::json!({ "level": marker("unknown"), "mfa": marker("present") }),
+            &action,
+            &schema,
+        )
+        .unwrap();
+        let request = PartialRequest::new(
+            PartialEntityUid::from_concrete(EntityUid::from_str(r#"User::"alice""#).unwrap()),
+            action,
+            PartialEntityUid::from_concrete(EntityUid::from_str(r#"Doc::"d""#).unwrap()),
+            context,
+            &schema,
+        )
+        .unwrap();
+        let policies = PolicySet::from_str(
+            r#"
+            permit(principal, action, resource) when { principal has nick };
+            permit(principal, action, resource) when { principal.meta has tag };
+            permit(principal, action, resource) when { principal.meta.level > 3 };
+            permit(principal, action, resource) when { principal.meta has tag && principal.meta.tag == "x" };
+            forbid(principal, action, resource) when { context has mfa && context.mfa };
+            permit(principal, action, resource) when { context.level > 1 };
+            "#,
+        )
+        .unwrap();
+
+        let rust_resp = policies
+            .tpe(&request, &entities, &schema)
+            .expect("Rust TPE call failed");
+        let lean_resp = CedarLeanFfi::new()
+            .is_authorized_partial(&policies, &request, &entities, &schema)
+            .expect("FFI call failed");
+
+        assert_tpe_responses_match(&rust_resp, &lean_resp);
+        let ids = |ids: &[&str]| {
+            ids.iter()
+                .map(|id| PolicyId::new(*id))
+                .collect::<HashSet<_>>()
+        };
+        assert_eq!(lean_resp.false_permits, ids(&["policy0"]));
+        assert_eq!(lean_resp.satisfied_permits, ids(&["policy1", "policy2"]));
+        assert_eq!(lean_resp.residual_permits, ids(&["policy3", "policy5"]));
+        assert_eq!(lean_resp.residual_forbids, ids(&["policy4"]));
     }
 
     #[test]
@@ -1005,7 +1131,7 @@ mod test {
                 PartialEntityUid::new(EntityTypeName::from_str("User").unwrap(), None),
                 action.clone(),
                 PartialEntityUid::from_concrete(EntityUid::from_str(resource).unwrap()),
-                None,
+                PartialContext::unknown(),
                 &schema,
             )
             .unwrap()
@@ -1061,7 +1187,14 @@ mod test {
             EntityTypeName::from_str("A").unwrap(),
             None, // unknown resource eid
         );
-        let request = PartialRequest::new(principal, action, resource, None, &schema).unwrap();
+        let request = PartialRequest::new(
+            principal,
+            action,
+            resource,
+            PartialContext::unknown(),
+            &schema,
+        )
+        .unwrap();
 
         let entity_a = PartialEntity::new(
             EntityUid::from_str(r#"A::"Y" "#.trim()).unwrap(),
@@ -1073,9 +1206,9 @@ mod test {
         .unwrap();
         let action_entity = PartialEntity::new(
             EntityUid::from_str(r#"Action::"action""#).unwrap(),
-            Some(BTreeMap::new()),
+            Some(empty_record()),
             Some(HashSet::new()),
-            Some(BTreeMap::new()),
+            Some(empty_record()),
             &schema,
         )
         .unwrap();
