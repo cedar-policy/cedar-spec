@@ -27,7 +27,7 @@ use crate::datatypes::{
 };
 use crate::err::FfiError;
 use crate::lean_object::{
-    OwnedLeanObject, call_lean_ffi_takes_obj_and_protobuf,
+    OwnedLeanObject, call_lean_ffi_function, call_lean_ffi_takes_obj_and_protobuf,
     call_lean_ffi_takes_obj_protobuf_and_string, call_lean_ffi_takes_protobuf,
 };
 use crate::messages::*;
@@ -230,6 +230,7 @@ unsafe extern "C" {
     fn checkEvaluate(req: *mut lean_object) -> *mut lean_object;
     fn validateEntities(req: *mut lean_object) -> *mut lean_object;
     fn validateRequest(req: *mut lean_object) -> *mut lean_object;
+    fn parseEntitiesJson(req: *mut lean_object) -> *mut lean_object;
     fn validateEntitiesPartialSchema(req: *mut lean_object) -> *mut lean_object;
     fn validateRequestPartialSchema(req: *mut lean_object) -> *mut lean_object;
     fn linkPartialSchemas(req: *mut lean_object) -> *mut lean_object;
@@ -1207,6 +1208,29 @@ impl CedarLeanFfi {
         Ok(self
             .validate_entities_timed(schema, entities)?
             .take_result())
+    }
+
+    /// Calls the lean backend to parse `json` as a JSON array of entities (without
+    /// a schema). The result is `Ok(())` if Lean accepts the document, and
+    /// `Error("<category>: <message>")` otherwise. Categories are `json`, `shape`,
+    /// `name`, `unsupported`, `extension`, and `duplicate`.
+    pub fn parse_entities_json_timed(
+        &self,
+        json: &str,
+    ) -> Result<TimedResult<ValidationResponse>, FfiError> {
+        let response = unsafe {
+            call_lean_ffi_function(
+                parseEntitiesJson,
+                OwnedLeanObject::new_array_from_buf(json.as_bytes()),
+            )
+        };
+        match response.as_borrowed().deserialize_into()? {
+            ResultDef::Ok(res) => Ok(TimedResult::from_def(res)),
+            ResultDef::Error(s) => Err(FfiError::LeanBackendError(s)),
+        }
+    }
+    pub fn parse_entities_json(&self, json: &str) -> Result<ValidationResponse, FfiError> {
+        Ok(self.parse_entities_json_timed(json)?.take_result())
     }
 
     /// Calls the lean backend to validate the `Request` against the provided `Schema`

@@ -382,6 +382,12 @@ test = false
 doc = false
 
 [[bin]]
+name = "entities-json-parse-drt"
+path = "fuzz_targets/entities-json-parse-drt.rs"
+test = false
+doc = false
+
+[[bin]]
 name = "request-validation"
 path = "fuzz_targets/request-validation.rs"
 test = false

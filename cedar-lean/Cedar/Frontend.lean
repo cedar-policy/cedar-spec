@@ -22,3 +22,4 @@ module
  -/
 
 public import Cedar.Frontend.Cst
+public import Cedar.Frontend.Json.Entities

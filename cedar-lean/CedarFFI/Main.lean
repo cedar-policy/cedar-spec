@@ -18,6 +18,7 @@ import Lean.Data.Json.FromToJson
 
 import Cedar.Spec
 import Cedar.Validation
+import Cedar.Frontend.Json.Entities
 import Cedar.SymCC
 import Cedar.SymCC.Verifier
 import Cedar.SymCCOpt
@@ -159,6 +160,21 @@ private def asCompleteSchema (ps : PartialSchema) : Except String Schema :=
     let actionEntities := schema.acts.mapOnValues actionSchemaEntryToEntityData
     let entities := Data.Map.make (v.entities.toList ++ actionEntities.toList)
     runAndTime (λ () => validateEntities schema entities)
+
+/--
+  `req`: the UTF-8 bytes of a JSON document (not a protobuf)
+
+  Parses the document as a JSON array of entities, without a schema, and returns a string
+  containing JSON: `ok` if the entities parse, or `error` with a message
+  `"<category>: <message>"`, where the categories are those of `EntitiesJsonError.category`.
+-/
+@[export parseEntitiesJson] unsafe def parseEntitiesJsonFFI (req : ByteArray) : String :=
+  runFfiM do
+    let some json := String.fromUTF8? req | throw "input is not valid UTF-8"
+    runAndTime (λ () =>
+      match Cedar.Frontend.Json.parseEntities json with
+      | .ok _ => (.ok () : Except String Unit)
+      | .error e => .error s!"{e.category}: {e.message}")
 
 /--
   `req`: binary protobuf for a `RequestValidationRequest`

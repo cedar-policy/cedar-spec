@@ -19,6 +19,7 @@ import UnitTest.CedarProto
 import UnitTest.Datetime
 import UnitTest.Decimal
 import UnitTest.IPAddr
+import UnitTest.JsonEntities
 import UnitTest.Linker
 import UnitTest.PartialSchema
 import UnitTest.Proto
@@ -33,6 +34,7 @@ def tests :=
   Datetime.tests ++
   Decimal.tests ++
   IPAddr.tests ++
+  JsonEntities.tests ++
   Linker.tests ++
   PartialSchema.tests ++
   Wildcard.tests ++

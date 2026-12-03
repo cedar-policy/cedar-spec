@@ -1,0 +1,326 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cedar-policy/cedar-spec/cedar-lean/Cedar/Frontend/Json/entities.schema.json",
+  "title": "Cedar entities (JSON, no Cedar schema, no partial values)",
+  "description": "Documents accepted by Cedar.Frontend.Json.parseEntities. Inferred from cedar-policy-core entities::json (EntityJson, EntityUidJson, CedarValueJson, TypeAndId, FnAndArgs) as Entities::from_json_str(_, None) reads it, restricted to inputs with a Value counterpart in the Lean specification. Differences from Rust are listed in Cedar/Frontend/Json/Entities.lean. This schema accepts exactly the documents the Lean parser accepts, except for these properties that JSON Schema cannot express: (1) object keys must be unique; (2) no two entities may have the same uid; (3) integers are read from their lexical form, so 1.0 and 1e2 are valid `integer`s here but Lean rejects 1.0 and accepts 1e2 and Rust rejects both; (4) the arguments of an __extn call must make the call succeed, e.g. decimal(\"x\") is rejected by the parser; the function name and the shape are checked here, not the arguments.",
+  "type": "array",
+  "items": {
+    "$ref": "#/$defs/Entity"
+  },
+  "$defs": {
+    "Name": {
+      "description": "Ident (:: Ident)* with no whitespace or comments. A component is [_a-zA-Z][_a-zA-Z0-9]* other than true, false, in, has, like, is, if, then, else and __cedar. Entity types are Names.",
+      "type": "string",
+      "pattern": "^(?!(?:true|false|in|has|like|is|if|then|else|__cedar)(?:::|$))[_a-zA-Z][_a-zA-Z0-9]*(?:::(?!(?:true|false|in|has|like|is|if|then|else|__cedar)(?:::|$))[_a-zA-Z][_a-zA-Z0-9]*)*$"
+    },
+    "TypeAndIdShape": {
+      "description": "Has string `type` and `id`. Additional properties are allowed and ignored. This is the shape Rust matches before it checks the name in `type`.",
+      "type": "object",
+      "required": [
+        "type",
+        "id"
+      ],
+      "properties": {
+        "type": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        }
+      }
+    },
+    "TypeAndId": {
+      "description": "TypeAndIdShape whose `type` is a Name.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/TypeAndIdShape"
+        },
+        {
+          "properties": {
+            "type": {
+              "$ref": "#/$defs/Name"
+            }
+          }
+        }
+      ]
+    },
+    "EntityUid": {
+      "description": "If the object has an `__entity` key with a TypeAndIdShape value, that value is the uid and must be a TypeAndId. Otherwise the object itself must be a TypeAndId. A string-valued `__expr` key rejects the object, whatever the other keys are, because Rust matches the removed __expr escape first. Additional properties are ignored.",
+      "type": "object",
+      "not": {
+        "type": "object",
+        "required": [
+          "__expr"
+        ],
+        "properties": {
+          "__expr": {
+            "type": "string"
+          }
+        }
+      },
+      "if": {
+        "required": [
+          "__entity"
+        ],
+        "properties": {
+          "__entity": {
+            "$ref": "#/$defs/TypeAndIdShape"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "__entity": {
+            "$ref": "#/$defs/TypeAndId"
+          }
+        }
+      },
+      "else": {
+        "$ref": "#/$defs/TypeAndId"
+      }
+    },
+    "Entity": {
+      "description": "Additional properties are allowed and ignored. `tags` defaults to {}. `parents` becomes the ancestor set as given; no transitive closure is computed.",
+      "type": "object",
+      "required": [
+        "uid",
+        "attrs",
+        "parents"
+      ],
+      "properties": {
+        "uid": {
+          "$ref": "#/$defs/EntityUid"
+        },
+        "attrs": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/CedarValue"
+          }
+        },
+        "parents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EntityUid"
+          }
+        },
+        "tags": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/CedarValue"
+          }
+        }
+      }
+    },
+    "CedarValue": {
+      "description": "null is rejected. A JSON object is first checked for the three escape shapes (ExprShape, EntityShape, ExtnShape). One with an escape shape is an escape. Anything else is a Record.",
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "description": "Integer in [-2^63, 2^63 - 1].",
+          "type": "integer",
+          "minimum": -9223372036854775808,
+          "maximum": 9223372036854775807
+        },
+        {
+          "type": "string"
+        },
+        {
+          "description": "Set. Duplicate elements collapse.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CedarValue"
+          }
+        },
+        {
+          "$ref": "#/$defs/EntityEscape"
+        },
+        {
+          "$ref": "#/$defs/ExtnEscape"
+        },
+        {
+          "$ref": "#/$defs/Record"
+        }
+      ]
+    },
+    "ExprShape": {
+      "type": "object",
+      "required": [
+        "__expr"
+      ],
+      "maxProperties": 1,
+      "properties": {
+        "__expr": {
+          "type": "string"
+        }
+      }
+    },
+    "EntityShape": {
+      "type": "object",
+      "required": [
+        "__entity"
+      ],
+      "maxProperties": 1,
+      "properties": {
+        "__entity": {
+          "$ref": "#/$defs/TypeAndIdShape"
+        }
+      },
+      "description": "Single key __entity whose value has string `type` and `id` and at least two keys."
+    },
+    "ExtnShape": {
+      "type": "object",
+      "required": [
+        "__extn"
+      ],
+      "maxProperties": 1,
+      "properties": {
+        "__extn": {
+          "type": "object",
+          "minProperties": 2,
+          "required": [
+            "fn"
+          ],
+          "properties": {
+            "fn": {
+              "type": "string"
+            }
+          },
+          "anyOf": [
+            {
+              "required": [
+                "arg"
+              ]
+            },
+            {
+              "required": [
+                "args"
+              ],
+              "properties": {
+                "args": {
+                  "type": "array"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "EntityEscape": {
+      "description": "EntityShape whose `type` is a Name. With an invalid Name the value is rejected; it is not a record.",
+      "type": "object",
+      "required": [
+        "__entity"
+      ],
+      "maxProperties": 1,
+      "properties": {
+        "__entity": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/TypeAndId"
+            },
+            {
+              "minProperties": 2
+            }
+          ]
+        }
+      }
+    },
+    "ExtnEscape": {
+      "description": "ExtnShape whose `fn` is an unqualified extension function other than `unknown`, evaluated by the parser. `arg` is used if present; otherwise `args`.",
+      "type": "object",
+      "required": [
+        "__extn"
+      ],
+      "maxProperties": 1,
+      "properties": {
+        "__extn": {
+          "type": "object",
+          "minProperties": 2,
+          "required": [
+            "fn"
+          ],
+          "properties": {
+            "fn": {
+              "enum": [
+                "decimal",
+                "lessThan",
+                "lessThanOrEqual",
+                "greaterThan",
+                "greaterThanOrEqual",
+                "ip",
+                "isIpv4",
+                "isIpv6",
+                "isLoopback",
+                "isMulticast",
+                "isInRange",
+                "datetime",
+                "duration",
+                "offset",
+                "durationSince",
+                "toDate",
+                "toTime",
+                "toMilliseconds",
+                "toSeconds",
+                "toMinutes",
+                "toHours",
+                "toDays"
+              ]
+            }
+          },
+          "oneOf": [
+            {
+              "required": [
+                "arg"
+              ],
+              "properties": {
+                "arg": {
+                  "$ref": "#/$defs/CedarValue"
+                }
+              }
+            },
+            {
+              "not": {
+                "required": [
+                  "arg"
+                ]
+              },
+              "required": [
+                "args"
+              ],
+              "properties": {
+                "args": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/CedarValue"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "Record": {
+      "description": "Any object with none of the three escape shapes. This includes single-key objects whose key is __entity, __extn or __expr but whose value does not have the escape shape, for example {\"__entity\": {\"type\": \"A\"}} or {\"__expr\": 1}. They are records with an attribute of that name; Rust accepts them in Entities::from_json_str (Entity::validate would reject them, but is not called).",
+      "type": "object",
+      "not": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ExprShape"
+          },
+          {
+            "$ref": "#/$defs/EntityShape"
+          },
+          {
+            "$ref": "#/$defs/ExtnShape"
+          }
+        ]
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/CedarValue"
+      }
+    }
+  }
+}
