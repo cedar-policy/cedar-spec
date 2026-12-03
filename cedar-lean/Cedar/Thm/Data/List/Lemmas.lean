@@ -2031,7 +2031,7 @@ public theorem map_restricted_id
       simp [hmem_x]
 
 public theorem findSome?_unique
-  [BEq α] [LawfulBEq α]
+  [BEq α]
   {l : List α} {x : α} {y : β}
   {f : α → Option β}
   (hfind : x ∈ l)
