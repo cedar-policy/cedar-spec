@@ -20,6 +20,7 @@ import UnitTest.Datetime
 import UnitTest.Decimal
 import UnitTest.IPAddr
 import UnitTest.JsonRequest
+import UnitTest.JsonEntities
 import UnitTest.Linker
 import UnitTest.PartialSchema
 import UnitTest.PolicyParser
@@ -36,6 +37,7 @@ def tests :=
   Decimal.tests ++
   IPAddr.tests ++
   JsonRequest.tests ++
+  JsonEntities.tests ++
   Linker.tests ++
   PartialSchema.tests ++
   PolicyParser.tests ++

@@ -19,6 +19,7 @@ import UnitTest.Datetime
 import UnitTest.Decimal
 import UnitTest.IPAddr
 import UnitTest.JsonRequest
+import UnitTest.JsonEntities
 import UnitTest.Levels
 import UnitTest.Main
 import UnitTest.Proto

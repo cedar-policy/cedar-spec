@@ -25,3 +25,4 @@ public import Cedar.Frontend.Cst
 public import Cedar.Frontend.Parsers.PolicyLexer
 public import Cedar.Frontend.Parsers.PolicyParser
 public import Cedar.Frontend.Json.Request
+public import Cedar.Frontend.Json.Entities

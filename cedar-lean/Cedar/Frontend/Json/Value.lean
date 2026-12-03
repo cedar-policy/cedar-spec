@@ -70,6 +70,8 @@ public inductive JsonError where
   | unsupported (msg : String)
   /-- An extension function call failed (unknown function, wrong arguments, bad string). -/
   | extension (msg : String)
+  /-- Two entities in a document have the same uid. -/
+  | duplicateEntity (uid : EntityUID)
 
 public abbrev ParseResult (α) := Except JsonError α
 
@@ -80,10 +82,12 @@ public def JsonError.category : JsonError → String
   | .name _ => "name"
   | .unsupported _ => "unsupported"
   | .extension _ => "extension"
+  | .duplicateEntity _ => "duplicate"
 
 public def JsonError.message : JsonError → String
   | .json m | .shape m | .unsupported m | .extension m => m
   | .name s => s!"invalid name `{s}`"
+  | .duplicateEntity uid => s!"duplicate entity {uid}"
 
 ----- Raw text -----
 

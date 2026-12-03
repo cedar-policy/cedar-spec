@@ -19,6 +19,7 @@ import Lean.Data.Json.FromToJson
 import Cedar.Spec
 import Cedar.Validation
 import Cedar.Frontend.Json.Request
+import Cedar.Frontend.Json.Entities
 import Cedar.SymCC
 import Cedar.SymCC.Verifier
 import Cedar.SymCCOpt
@@ -195,6 +196,21 @@ private def asCompleteSchema (ps : PartialSchema) : Except String Schema :=
       | .ok lean =>
         if lean = rust then (.ok () : Except String Unit)
         else .error s!"mismatch: Lean read {repr lean}, Rust read {repr rust}"
+      | .error e => .error s!"{e.category}: {e.message}")
+
+/--
+  `req`: the UTF-8 bytes of a JSON document (not a protobuf)
+
+  Parses the document as a JSON array of entities, without a schema, and returns a string
+  containing JSON: `ok` if the entities parse, or `error` with a message
+  `"<category>: <message>"`, where the categories are those of `JsonError.category`.
+-/
+@[export parseEntitiesJson] unsafe def parseEntitiesJsonFFI (req : ByteArray) : String :=
+  runFfiM do
+    let some json := String.fromUTF8? req | throw "input is not valid UTF-8"
+    runAndTime (λ () =>
+      match Cedar.Frontend.Json.parseEntities json with
+      | .ok _ => (.ok () : Except String Unit)
       | .error e => .error s!"{e.category}: {e.message}")
 
 /--

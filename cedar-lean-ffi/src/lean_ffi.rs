@@ -232,6 +232,7 @@ unsafe extern "C" {
     fn validateRequest(req: *mut lean_object) -> *mut lean_object;
     fn parseRequestJson(req: *mut lean_object) -> *mut lean_object;
     fn parseRequestJsonEq(json: *mut lean_object, req: *mut lean_object) -> *mut lean_object;
+    fn parseEntitiesJson(req: *mut lean_object) -> *mut lean_object;
     fn validateEntitiesPartialSchema(req: *mut lean_object) -> *mut lean_object;
     fn validateRequestPartialSchema(req: *mut lean_object) -> *mut lean_object;
     fn linkPartialSchemas(req: *mut lean_object) -> *mut lean_object;
@@ -1263,6 +1264,29 @@ impl CedarLeanFfi {
         Ok(self
             .parse_request_json_eq_timed(json, request)?
             .take_result())
+    }
+
+    /// Calls the lean backend to parse `json` as a JSON array of entities (without
+    /// a schema). The result is `Ok(())` if Lean accepts the document, and
+    /// `Error("<category>: <message>")` otherwise. Categories are `json`, `shape`,
+    /// `name`, `unsupported`, `extension`, and `duplicate`.
+    pub fn parse_entities_json_timed(
+        &self,
+        json: &str,
+    ) -> Result<TimedResult<ValidationResponse>, FfiError> {
+        let response = unsafe {
+            call_lean_ffi_function(
+                parseEntitiesJson,
+                OwnedLeanObject::new_array_from_buf(json.as_bytes()),
+            )
+        };
+        match response.as_borrowed().deserialize_into()? {
+            ResultDef::Ok(res) => Ok(TimedResult::from_def(res)),
+            ResultDef::Error(s) => Err(FfiError::LeanBackendError(s)),
+        }
+    }
+    pub fn parse_entities_json(&self, json: &str) -> Result<ValidationResponse, FfiError> {
+        Ok(self.parse_entities_json_timed(json)?.take_result())
     }
 
     /// Calls the lean backend to validate the `Request` against the provided `Schema`
