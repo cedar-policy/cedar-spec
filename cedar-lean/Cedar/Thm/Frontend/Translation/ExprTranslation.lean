@@ -777,12 +777,11 @@ theorem Cst.Relation.toAExpr?_sound
       have ⟨tEos, htEos, htExpr⟩ := hmt
       have htarget_eq : evaluate mt req es = target.evaluate req es :=
         @Cst.AddExpr.toAExpr?_sound target tEos req es htEos mt htExpr
-      have hie_trans : ie.toAExpr? = some mi := hmi
       simp [Cst.AddExpr.toAExpr?, Option.bind_eq_some_iff] at hmi
       have ⟨iEos, hiEos, hiExpr⟩ := hmi
       have hinEntity_eq : evaluate mi req es = ie.evaluate req es :=
         @Cst.AddExpr.toAExpr?_sound ie iEos req es hiEos mi hiExpr
-      exact rIsIn_some_eval_eq hEt htarget_eq hinEntity_eq hie_trans
+      exact rIsIn_some_eval_eq hEt htarget_eq hinEntity_eq
 
 termination_by (sizeOf rel, 0)
 decreasing_by
@@ -834,8 +833,7 @@ theorem Cst.AndExpr.toAExpr?_sound
       exact Cst.Relation.toAExpr?_sound hreos first hfem
     rw [hfirst_eq]
     have hall := andExprFoldExtended_some_all_translate _ hres
-    have hguard : (ae.extended.all fun r => r.toAExpr?.isSome) = true := by rw [hext]; exact hall
-    rw [AndExpr.evaluate_eq hguard, hext]
+    rw [AndExpr.evaluate_eq, hext]
 
 termination_by (sizeOf ae, 0)
 decreasing_by all_goals (apply Prod.Lex.left; (subst_vars; assumption))
@@ -880,8 +878,7 @@ theorem Cst.OrExpr.toAExpr?_sound
       exact Cst.AndExpr.toAExpr?_sound haeos first hfea
     rw [hfirst_eq]
     have hall := orExprFoldExtended_some_all_translate _ hres
-    have hguard : (oe.extended.all fun r => r.toAExpr?.isSome) = true := by rw [hext]; exact hall
-    rw [OrExpr.evaluate_eq hguard, hext]
+    rw [OrExpr.evaluate_eq, hext]
 
 termination_by (sizeOf oe, 0)
 decreasing_by all_goals (apply Prod.Lex.left; (subst_vars; assumption))
@@ -903,7 +900,6 @@ theorem Cst.ExprData.toAExpr?_sound
   | edIf i t f =>
     simp [Cst.ExprData.toExprOrSpecial?, Option.bind_eq_some_iff] at hed
     obtain ⟨eg, hg, et, ht, ef, hf, hres⟩ := hed
-    have hguard : (t.toAExpr?.isSome && f.toAExpr?.isSome) = true := by simp [ht, hf]
     rw [← hres] at heos
     simp  [Cst.ExprOrSpecial.toExpr?] at heos
     rw [← heos]
@@ -920,7 +916,7 @@ theorem Cst.ExprData.toAExpr?_sound
     have hg_eq : evaluate eg req es = i.evaluate req es := Cst.Expr.toAExpr?_sound hgEos eg hgExpr
     have ht_eq : evaluate et req es = t.evaluate req es := Cst.Expr.toAExpr?_sound htEos et htExpr
     have hf_eq : evaluate ef req es = f.evaluate req es := Cst.Expr.toAExpr?_sound hfEos ef hfExpr
-    rw [ExprData.evaluate_edIf_eq hguard]
+    rw [ExprData.evaluate_edIf_eq]
     simp [evaluate, bind, Except.bind, Result.as, Coe.coe]
     rw [hg_eq]
     cases hi : i.evaluate req es with

@@ -1391,8 +1391,7 @@ theorem rIsIn_some_eval_eq
     {req : Request} {es : Entities}
     (hEt : ety.toEntityType? = some et)
     (htarget_eq : evaluate mt req es = target.evaluate req es)
-    (hinEntity_eq : evaluate mi req es = ie.evaluate req es)
-    (_hie_trans : ie.toAExpr? = some mi) :
+    (hinEntity_eq : evaluate mi req es = ie.evaluate req es):
     evaluate (Expr.and (.unaryApp (.is et) mt) (.binaryApp .mem mt mi)) req es =
          (Cst.Relation.rIsIn target ety (some ie)).evaluate req es := by
   have hEtN : ety.toEntityTypeName? = some et := addExpr_toEntityType_toEntityTypeName hEt
@@ -1751,8 +1750,7 @@ theorem andExprFoldExtended_some_all_translate (xs : List Cst.Relation) :
 
 /-- When every conjunct translates, `AndExpr.evaluate`'s guard is a no-op and it
     reduces to the plain `initial`-then-`foldOps` evaluation. -/
-theorem AndExpr.evaluate_eq {e : Cst.AndExpr} {req : Request} {es : Entities}
-    (_h : (e.extended.all fun r => r.toAExpr?.isSome) = true) :
+theorem AndExpr.evaluate_eq {e : Cst.AndExpr} {req : Request} {es : Entities} :
     Cst.AndExpr.evaluate e req es =
       (do let acc ← e.initial.evaluate req es; Cst.AndExpr.foldOps acc e.extended req es) := by
   simp only [Cst.AndExpr.evaluate]
@@ -1775,16 +1773,14 @@ theorem orExprFoldExtended_some_all_translate (xs : List Cst.AndExpr) :
 
 /-- When every disjunct translates, `OrExpr.evaluate`'s guard is a no-op and it
     reduces to the plain `initial`-then-`foldOps` evaluation. -/
-theorem OrExpr.evaluate_eq {e : Cst.OrExpr} {req : Request} {es : Entities}
-    (_h : (e.extended.all fun r => r.toAExpr?.isSome) = true) :
+theorem OrExpr.evaluate_eq {e : Cst.OrExpr} {req : Request} {es : Entities} :
     Cst.OrExpr.evaluate e req es =
       (do let acc ← e.initial.evaluate req es; Cst.OrExpr.foldOps acc e.extended req es) := by
   simp only [Cst.OrExpr.evaluate]
 
 /-- When both branches translate, `ExprData.evaluate`'s `edIf` guard is a no-op
     and it reduces to the plain conditional evaluation. -/
-theorem ExprData.evaluate_edIf_eq {i t f : Cst.Expr} {req : Request} {es : Entities}
-    (_h : (t.toAExpr?.isSome && f.toAExpr?.isSome) = true) :
+theorem ExprData.evaluate_edIf_eq {i t f : Cst.Expr} {req : Request} {es : Entities} :
     Cst.ExprData.evaluate (.edIf i t f) req es =
       (do let b ← (i.evaluate req es).as Bool;
           if b then t.evaluate req es else f.evaluate req es) := by
