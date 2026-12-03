@@ -80,13 +80,11 @@ deriving Repr
 
 public abbrev TemplateLinkedPolicies := List TemplateLinkedPolicy
 
-@[expose]
-public def EntityUIDOrSlot.link? (slotEnv : SlotEnv) : EntityUIDOrSlot → Except String EntityUID
+def EntityUIDOrSlot.link? (slotEnv : SlotEnv) : EntityUIDOrSlot → Except String EntityUID
   | entityUID entity => .ok entity
   | slot id => slotEnv.findOrErr id s!"missing binding for slot {id}"
 
-@[expose]
-public def ScopeTemplate.link? (slotEnv : SlotEnv) : ScopeTemplate → Except String Scope
+def ScopeTemplate.link? (slotEnv : SlotEnv) : ScopeTemplate → Except String Scope
   | .any => .ok .any
   | .eq entityOrSlot => do
     let entity ← entityOrSlot.link? slotEnv
@@ -99,19 +97,16 @@ public def ScopeTemplate.link? (slotEnv : SlotEnv) : ScopeTemplate → Except St
     let entity ← entityOrSlot.link? slotEnv
     .ok (.isMem ety entity)
 
-@[expose]
-public def PrincipalScopeTemplate.link? (slotEnv : SlotEnv) : PrincipalScopeTemplate → Except String PrincipalScope
+def PrincipalScopeTemplate.link? (slotEnv : SlotEnv) : PrincipalScopeTemplate → Except String PrincipalScope
   | .principalScope s => do
     let s ← s.link? slotEnv
     .ok (.principalScope s)
 
-@[expose]
-public def ResourceScopeTemplate.link? (slotEnv : SlotEnv) : ResourceScopeTemplate → Except String ResourceScope
+def ResourceScopeTemplate.link? (slotEnv : SlotEnv) : ResourceScopeTemplate → Except String ResourceScope
   | .resourceScope s => do
     let s ← s.link? slotEnv
     .ok (.resourceScope s)
 
-@[expose]
 public def Template.link? (template : Template) (id : PolicyID) (slotEnv : SlotEnv) : Except String Policy := do
   let principalScope ← template.principalScope.link? slotEnv
   let resourceScope ← template.resourceScope.link? slotEnv

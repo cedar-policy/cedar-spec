@@ -14,8 +14,17 @@
  limitations under the License.
 -/
 
-import Cedar.Validation
-import Cedar.Thm.Data
+module
+
+public import Cedar.Validation
+public import Cedar.Thm.Data
+import all Cedar.Data.Map -- unfolds `Map.contains`
+import all Cedar.Spec.Policy -- unfolds `Scope.toExpr`, `ActionScope.toExpr`, `Var.inEntityUID`, ...
+import all Cedar.Validation.Subtyping -- unfolds `lub?`
+import all Cedar.Validation.Typechecker -- unfolds `typeOf`, `typeOfAnd`, `justType`, ...
+import all Cedar.Validation.TypedExpr -- unfolds `TypedExpr.typeOf`
+import all Cedar.Validation.Types -- unfolds `ActionSchema.contains`
+import all Cedar.Validation.Validator -- unfolds `checkEntities`, `Schema.environments`, `substituteAction`, ...
 
 /-!
 Environment pruning in the validator is exact.
@@ -34,6 +43,8 @@ cheap filters that read only the policy's scope and the schema's hierarchies:
 `admitted_environments_exact` applies all three at once. The proofs rely on the
 typechecker short-circuiting `&&` on a left side typed `false`.
 -/
+
+@[expose] public section
 
 namespace Cedar.Thm.Pruning
 
@@ -114,7 +125,7 @@ theorem env_mem {schema : Schema} {env : TypeEnv} (h : env ∈ schema.environmen
   simp only [Schema.environments, List.mem_map, List.mem_flatMap] at h
   obtain ⟨rt, ⟨⟨a, e⟩, ha, hrt⟩, rfl⟩ := h
   obtain ⟨_, _, rfl⟩ := List.mem_map.mp hrt
-  exact ⟨rfl, rfl, map_contains_of_mem_toList ha⟩
+  exact ⟨rfl, rfl, by simpa [ActionSchema.contains, Map.contains] using map_contains_of_mem_toList ha⟩
 
 theorem typeOf_lit_valid {env : TypeEnv} {uid : EntityUID} {c : Capabilities}
   (hv : (env.ets.isValidEntityUID uid || env.acts.contains uid) = true) :
@@ -213,6 +224,7 @@ theorem mapM_typeOf_lits {env : TypeEnv} {c : Capabilities} :
     have hxs := ih (λ y hy => h y (List.mem_cons_of_mem _ hy))
     rw [List.mapM_cons, hxs]
     simp [typeOf_lit_valid hx, justType, Except.map]
+    rfl
 
 theorem typeOf_lits_set {env : TypeEnv} {c : Capabilities} {u : EntityUID} {us : List EntityUID}
   (hv : ∀ x ∈ u :: us, (env.ets.isValidEntityUID x || env.acts.contains x) = true)
@@ -526,7 +538,7 @@ theorem mapM_all_filter {α β ε} (f : α → Except ε β) (g : β → Bool) (
       | ok y =>
         have := congrArg (λ r => r.map (g y && ·)) ih'
         cases h₁ : List.mapM f xs <;> cases h₂ : List.mapM f (List.filter keep xs) <;>
-        simp_all [Except.map]
+        simp_all [Except.map, Functor.map]
 
 ----- Main theorems -----
 

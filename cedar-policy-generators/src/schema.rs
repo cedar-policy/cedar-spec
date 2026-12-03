@@ -14,12 +14,10 @@
  * limitations under the License.
  */
 
-use crate::abac::{
-    ABACRequest, AvailableExtensionFunctions, ConstantPool, QualifiedType, Type, UnknownPool,
-};
+use crate::abac::{ABACRequest, AvailableExtensionFunctions, ConstantPool, QualifiedType, Type};
 use crate::err::{while_doing, Error, Result};
 use crate::expr::ExprGenerator;
-use crate::hierarchy::Hierarchy;
+use crate::hierarchy::{arbitrary_edges, Hierarchy, TYPE_EDGE_BUDGET};
 use crate::request::Request;
 use crate::settings::ABACSettings;
 use crate::size_hint_utils::{size_hint_for_choose, size_hint_for_range, size_hint_for_ratio};
@@ -51,8 +49,6 @@ pub struct Schema {
     pub settings: ABACSettings,
     /// constant pool
     pub constant_pool: ConstantPool,
-    /// unknown pool
-    pub unknown_pool: UnknownPool,
     /// data on available extension functions
     ext_funcs: AvailableExtensionFunctions,
     /// list of all entity types that are declared in the schema. Note that this
@@ -558,11 +554,11 @@ impl Bindings {
         }
     }
 
-    // Replace types with common type references.
-    // We only replace smaller types in composite types like sets and records
-    // to avoid circularity.
-    // This function is a no-op for other types.
-    fn rewrite_type(
+    /// Replace the subterms of `ty` with common type references, leaving `ty` itself alone.
+    ///
+    /// This function (instead of `rewrite_type`) is called from `to_common_types` to avoid
+    /// producing cycles in common type definitions.
+    fn rewrite_type_subterms(
         &self,
         u: &mut Unstructured<'_>,
         ty: &json_schema::Type<ast::InternalName>,
@@ -576,15 +572,7 @@ impl Bindings {
                 loc,
             } => Ok(json_schema::Type::Type {
                 ty: json_schema::TypeVariant::Set {
-                    element: Box::new(if let Some(ids) = self.bindings.get(element) {
-                        json_schema::Type::CommonTypeRef {
-                            type_name: ast::Name::unqualified_name(u.choose(ids)?.clone().into())
-                                .into(),
-                            loc: element.loc().cloned(),
-                        }
-                    } else {
-                        self.rewrite_type(u, element)?
-                    }),
+                    element: Box::new(self.rewrite_type(u, element)?),
                 },
                 loc: loc.clone(),
             }),
@@ -628,6 +616,7 @@ impl Bindings {
     ) -> Result<json_schema::EntityType<ast::InternalName>> {
         match &et.kind {
             EntityTypeKind::Enum { .. } => Ok(et.clone()),
+            EntityTypeKind::Standard(_) if et.external => Ok(et.clone()),
             EntityTypeKind::Standard(StandardEntityType {
                 member_of_types,
                 shape,
@@ -635,20 +624,24 @@ impl Bindings {
             }) => Ok(json_schema::EntityType {
                 kind: EntityTypeKind::Standard(StandardEntityType {
                     member_of_types: member_of_types.clone(),
-                    shape: json_schema::AttributesOrContext(self.rewrite_record_type(u, &shape.0)?),
+                    shape: json_schema::AttributesOrContext(self.rewrite_type(u, &shape.0)?),
                     tags: tags
                         .as_ref()
-                        .map(|tags| self.rewrite_type(u, &tags))
+                        .map(|tags| self.rewrite_type(u, tags))
                         .transpose()?,
                 }),
+                external: false,
                 annotations: et.annotations.clone(),
                 loc: et.loc.clone(),
             }),
         }
     }
 
-    /// Replace attribute types in a record type with common types
-    fn rewrite_record_type(
+    /// Replace `ty`, or its subterms, with common type references.
+    ///
+    /// If `ty` itself is bound to a common type, replace it with a reference to this type
+    /// otherwise recurse into its subterms with [`Self::rewrite_type_subterms`].
+    fn rewrite_type(
         &self,
         u: &mut Unstructured<'_>,
         ty: &json_schema::Type<ast::InternalName>,
@@ -659,7 +652,7 @@ impl Bindings {
                 loc: None,
             }
         } else {
-            self.rewrite_type(u, ty)?
+            self.rewrite_type_subterms(u, ty)?
         };
         Ok(new_ty)
     }
@@ -671,7 +664,7 @@ impl Bindings {
     // type id_1 = id_2;
     // type id_2 = id_3;
     // ...
-    // type id_n = rewrite_type(ty)
+    // type id_n = rewrite_type_subterms(ty)
     // ```
     fn to_common_types(
         &self,
@@ -680,7 +673,10 @@ impl Bindings {
         let mut common_types = BTreeMap::new();
         for (ty, ids) in &self.bindings {
             if ids.len() == 1 {
-                common_types.insert(ids.first().unwrap().clone(), self.rewrite_type(u, ty)?);
+                common_types.insert(
+                    ids.first().unwrap().clone(),
+                    self.rewrite_type_subterms(u, ty)?,
+                );
             } else if ids.len() > 1 {
                 // ids[0] -> ids[1] -> ... -> ids[n]
                 for i in 0..(ids.len() - 1) {
@@ -693,7 +689,10 @@ impl Bindings {
                         },
                     );
                 }
-                common_types.insert(ids[ids.len() - 1].clone(), self.rewrite_type(u, ty)?);
+                common_types.insert(
+                    ids[ids.len() - 1].clone(),
+                    self.rewrite_type_subterms(u, ty)?,
+                );
             }
         }
         Ok(common_types)
@@ -750,10 +749,10 @@ impl Schema {
                 match &shape.0 {
         json_schema::Type::CommonTypeRef { type_name, .. } => match lookup_common_type(&self.schema, type_name).unwrap_or_else(|| panic!("reference to undefined common type: {type_name}")) {
             json_schema::Type::CommonTypeRef { .. } => panic!("common type `{type_name}` refers to another common type, which is not allowed as of this writing?"),
-            json_schema::Type::Type { ty: json_schema::TypeVariant::Record(json_schema::RecordType { attributes, .. }), .. } => Ok(u.choose(&attributes.keys().cloned().collect::<Vec<_>>())?.clone()),
+            json_schema::Type::Type { ty: json_schema::TypeVariant::Record(json_schema::RecordType { attributes, .. }), .. } => Ok(u.choose_iter(attributes.keys())?.clone()),
             ty => panic!("expected attributes or context to be a record, got {ty:?}"),
         }
-        json_schema::Type::Type { ty: json_schema::TypeVariant::Record(json_schema::RecordType { attributes, .. }), .. } => Ok(u.choose(&attributes.keys().cloned().collect::<Vec<_>>())?.clone()),
+        json_schema::Type::Type { ty: json_schema::TypeVariant::Record(json_schema::RecordType { attributes, .. }), .. } => Ok(u.choose_iter(attributes.keys())?.clone()),
         ty => panic!("expected attributes or context to be a record, got {ty:?}")
             }}
         }
@@ -886,12 +885,13 @@ impl Schema {
                             annotations: ty.annotations.clone(),
                             attributes: ty.attributes.to_owned(),
                             member_of: ty.member_of.clone(),
+                            external: ty.external,
                             applies_to: match &ty.applies_to {
                                 Some(applies) => Some(json_schema::ApplySpec {
                                     resource_types: applies.resource_types.clone(),
                                     principal_types: applies.principal_types.clone(),
                                     context: json_schema::AttributesOrContext(
-                                        bindings.rewrite_record_type(u, &applies.context.0)?,
+                                        bindings.rewrite_type(u, &applies.context.0)?,
                                     ),
                                 }),
                                 None => None,
@@ -1017,7 +1017,6 @@ impl Schema {
             constant_pool: u
                 .arbitrary()
                 .map_err(|e| while_doing("generating constant pool".into(), e))?,
-            unknown_pool: UnknownPool::default(),
             ext_funcs: AvailableExtensionFunctions::create(&settings),
             settings,
             entity_types: nsdef
@@ -1108,7 +1107,6 @@ impl Schema {
             schema: self,
             settings: &self.settings,
             constant_pool: &self.constant_pool,
-            unknown_pool: &self.unknown_pool,
             ext_funcs: &self.ext_funcs,
             hierarchy,
         }
@@ -1170,6 +1168,8 @@ impl Schema {
                                 )
                              })
                             ),
+                            // Schema is used for policy validation, so we do not produce `external`
+                            external: false,
                             annotations: u.arbitrary()?,
                             loc: None,
                         },
@@ -1177,21 +1177,25 @@ impl Schema {
                 })
                 .collect::<Result<Vec<_>>>()?;
         // fill in member-relationships. This is the entity-type hierarchy, so cycles are allowed.
-        for (_, entity_type) in &mut entity_types {
-            match entity_type.kind {
-                EntityTypeKind::Standard(StandardEntityType {
-                    ref mut member_of_types,
-                    ..
-                }) => {
-                    for name in &entity_type_ids {
-                        if u.ratio::<u8>(1, 16)? {
-                            let etype = ast::InternalName::from(ast::Name::from(name.clone()));
-                            member_of_types.push(etype);
-                        }
-                    }
-                }
-                // Enumerated entity types do not have any parents
-                EntityTypeKind::Enum { .. } => {}
+        // The candidate edges are every standard entity type to every entity type name; at most
+        // `2 * TYPE_EDGE_BUDGET` of them are taken, so the type graph's transitive closure stays small,
+        // which bounds the allowed parent types per entity and keeps the generated entity hierarchy
+        // sparse.
+        let standard: Vec<usize> = entity_types
+            .iter()
+            .enumerate()
+            .filter(|(_, (_, ty))| matches!(ty.kind, EntityTypeKind::Standard(_)))
+            .map(|(i, _)| i)
+            .collect();
+        let num_names = entity_type_ids.len();
+        for e in arbitrary_edges(u, standard.len() * num_names, TYPE_EDGE_BUDGET)? {
+            let (child, parent) = (standard[e / num_names], &entity_type_ids[e % num_names]);
+            if let EntityTypeKind::Standard(StandardEntityType {
+                ref mut member_of_types,
+                ..
+            }) = entity_types[child].1.kind
+            {
+                member_of_types.push(ast::InternalName::from(ast::Name::from(parent.clone())));
             }
         }
 
@@ -1258,6 +1262,8 @@ impl Schema {
                 Ok((
                     name.clone(),
                     json_schema::ActionType {
+                        // Schema is used for policy validation, so we do not produce `external`
+                        external: false,
                         applies_to: {
                             let mut picked_resource_types =
                                 pick_entity_types(&mut resource_types, u)?;
@@ -1301,24 +1307,23 @@ impl Schema {
                 ))
             })
             .collect::<Result<Vec<_>>>()?;
-        // fill in member-relationships for actions; see notes for entity types
+        // fill in member-relationships for actions; see notes for entity types. The candidate edges
+        // are each action to every later one, so the action hierarchy is a DAG.
         if settings.enable_action_groups_and_attrs {
-            for i in 0..actions.len() {
-                for name in action_names[(i + 1)..].iter() {
-                    if u.ratio::<u8>(1, 2)? {
-                        actions[i]
-                            .1
-                            .member_of
-                            .as_mut()
-                            .expect(
-                                "`member_of` is always `Some` when action groups are permitted.",
-                            )
-                            .push(
-                                json_schema::ActionEntityUID::default_type(name.clone())
-                                    .qualify_with(namespace.as_ref().map(AsRef::as_ref)),
-                            );
-                    }
-                }
+            let candidates: Vec<(usize, usize)> = (0..actions.len())
+                .flat_map(|i| ((i + 1)..action_names.len()).map(move |j| (i, j)))
+                .collect();
+            for e in arbitrary_edges(u, candidates.len(), TYPE_EDGE_BUDGET)? {
+                let (i, j) = candidates[e];
+                actions[i]
+                    .1
+                    .member_of
+                    .as_mut()
+                    .expect("`member_of` is always `Some` when action groups are permitted.")
+                    .push(
+                        json_schema::ActionEntityUID::default_type(action_names[j].clone())
+                            .qualify_with(namespace.as_ref().map(AsRef::as_ref)),
+                    );
             }
         }
 
@@ -1389,7 +1394,6 @@ impl Schema {
             constant_pool: u
                 .arbitrary()
                 .map_err(|e| while_doing("generating constant pool".into(), e))?,
-            unknown_pool: UnknownPool::default(),
             ext_funcs: AvailableExtensionFunctions::create(&settings),
             settings,
             entity_types: entity_type_names,
@@ -1626,10 +1630,11 @@ impl Schema {
                     .collect();
                 attributes.sort();
                 let exprgenerator = self.exprgenerator(Some(hierarchy));
-                let attrs = attributes
-                    .iter()
-                    .map(|(attr_name, attr_type)| {
-                        Ok((
+                let mut attrs = IndexMap::new();
+                for (attr_name, attr_type) in attributes {
+                    // optional attributes are only sometimes present
+                    if attr_type.required || u.ratio(1, 2)? {
+                        attrs.insert(
                             attr_name.parse().expect("failed to parse attribute name"),
                             exprgenerator
                                 .generate_attr_value_for_type(
@@ -1642,9 +1647,9 @@ impl Schema {
                                     u,
                                 )?
                                 .into(),
-                        ))
-                    })
-                    .collect::<Result<IndexMap<_, _>>>()?;
+                        );
+                    }
+                }
                 ast::Context::from_pairs(attrs, Extensions::all_available())
                     .map_err(|e| Error::ContextError(Box::new(e)))?
             },
@@ -1839,6 +1844,7 @@ fn downgrade_entitytype_to_raw(
                 tags: tags.map(downgrade_schematype_to_raw),
             }),
         },
+        external: entitytype.external,
         annotations: entitytype.annotations,
         loc: entitytype.loc,
     }
@@ -1864,6 +1870,7 @@ fn downgrade_action_to_raw(
         member_of: action
             .member_of
             .map(|v| v.into_iter().map(downgrade_aeuid_to_raw).collect()),
+        external: action.external,
         annotations: action.annotations,
         loc: action.loc,
     }
@@ -2379,6 +2386,69 @@ mod tests {
         for _ in 0..ITERATION {
             assert!(generate_hierarchy_from_schema(&mut rng, fragment.clone()).is_ok());
         }
+    }
+
+    const OPTIONAL_CONTEXT_SCHEMA_STR: &str = r#"
+    {
+        "": {
+            "entityTypes": {
+                "User": {}
+            },
+            "actions": {
+                "view": {
+                    "appliesTo": {
+                        "principalTypes": ["User"],
+                        "resourceTypes": ["User"],
+                        "context": {
+                            "type": "Record",
+                            "attributes": {
+                                "required_attr": {
+                                    "type": "Long",
+                                    "required": true
+                                },
+                                "optional_attr": {
+                                    "type": "Long",
+                                    "required": false
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }"#;
+
+    #[test]
+    #[allow(deprecated)]
+    fn request_generation_optional_context_attrs() {
+        let fragment =
+            json_schema::Fragment::from_json_file(OPTIONAL_CONTEXT_SCHEMA_STR.as_bytes())
+                .expect("schema str should be valid!");
+        let mut rng = rng();
+        let mut saw_present = false;
+        let mut saw_absent = false;
+        for _ in 0..ITERATION {
+            let mut bytes = [0; RANDOM_BYTE_SIZE as usize];
+            rng.fill_bytes(&mut bytes);
+            let mut u = Unstructured::new(&bytes);
+            let schema = Schema::from_raw_schemafrag(fragment.clone(), TEST_SETTINGS, &mut u)
+                .expect("failed to generate schema!");
+            let h = schema
+                .arbitrary_hierarchy(&mut u)
+                .expect("failed to generate hierarchy!");
+            let request = schema
+                .arbitrary_request(&h, &mut u)
+                .expect("failed to generate request!");
+            let attrs: Vec<_> = request.0.context.into_iter().map(|(k, _)| k).collect();
+            assert!(attrs.iter().any(|k| k == "required_attr"));
+            if attrs.iter().any(|k| k == "optional_attr") {
+                saw_present = true;
+            } else {
+                saw_absent = true;
+            }
+        }
+        assert!(saw_present, "optional attribute never present");
+        assert!(saw_absent, "optional attribute never absent");
     }
 
     #[allow(deprecated)]

@@ -66,11 +66,12 @@ def runAndTimeIO (f : IO α) : IO (Timed α) := do
     duration := stop - start
   }
 
+-- Formats output JSON with `.compress`. `toString` does pretty printing for JSON
 unsafe def runFfiM {α : Type} [Lean.ToJson α] (m : FfiM α) : String :=
   match unsafeIO m with
-  | .error s => toString (Lean.toJson ((.error s!"IO error: {s}") : Except String α))
-  | .ok (.error s) => toString (Lean.toJson ((.error s) : Except String α))
-  | .ok (.ok r) => toString (Lean.toJson (.ok r : Except String α))
+  | .error s => (Lean.toJson ((.error s!"IO error: {s}") : Except String α)).compress
+  | .ok (.error s) => (Lean.toJson ((.error s) : Except String α)).compress
+  | .ok (.ok r) => (Lean.toJson (.ok r : Except String α)).compress
 
 @[export loadProtobufSchema] unsafe def loadProtobufSchema (req: ByteArray) : Except String Schema :=
   ((@Proto.Message.interpret? Proto.Schema) req |>.mapError (s!"failed to parse input: {·}")) >>= (·.toSchema)
@@ -140,6 +141,12 @@ unsafe def runFfiM {α : Type} [Lean.ToJson α] (m : FfiM α) : String :=
       | _, _ => false
     )
 
+/-- Require a decoded partial schema to be complete. -/
+private def asCompleteSchema (ps : PartialSchema) : Except String Schema :=
+  match ps.asSchema? with
+  | some schema => .ok schema
+  | none => .error "schema declares entity types or actions `external` (RFC 116), but a complete schema is required here"
+
 /--
   `req`: binary protobuf for an `EntityValidationRequest`
 
@@ -148,9 +155,10 @@ unsafe def runFfiM {α : Type} [Lean.ToJson α] (m : FfiM α) : String :=
 @[export validateEntities] unsafe def validateEntitiesFFI (req : ByteArray) : String :=
   runFfiM do
     let v ← (@Proto.Message.interpret? Proto.EntityValidationRequest) req |>.mapError (s!"failed to parse input: {·}")
-    let actionEntities := (v.schema.acts.mapOnValues actionSchemaEntryToEntityData)
+    let schema ← asCompleteSchema v.schema
+    let actionEntities := schema.acts.mapOnValues actionSchemaEntryToEntityData
     let entities := Data.Map.make (v.entities.toList ++ actionEntities.toList)
-    runAndTime (λ () => validateEntities v.schema entities)
+    runAndTime (λ () => validateEntities schema entities)
 
 /--
   `req`: binary protobuf for a `RequestValidationRequest`
@@ -160,7 +168,30 @@ unsafe def runFfiM {α : Type} [Lean.ToJson α] (m : FfiM α) : String :=
 @[export validateRequest] unsafe def validateRequestFFI (req : ByteArray) : String :=
   runFfiM do
     let v ← (@Proto.Message.interpret? Proto.RequestValidationRequest) req |>.mapError (s!"failed to parse input: {·}")
-    runAndTime (λ () => validateRequest v.schema v.request)
+    let schema ← asCompleteSchema v.schema
+    runAndTime (λ () => validateRequest schema v.request)
+
+/-- Validate entities against a partial schema. -/
+@[export validateEntitiesPartialSchema] unsafe def validateEntitiesPartialSchemaFFI (req : ByteArray) : String :=
+  runFfiM do
+    let v ← (@Proto.Message.interpret? Proto.EntityValidationRequest) req |>.mapError (s!"failed to parse input: {·}")
+    -- Materialize defined and external actions.
+    let actionEntities := v.schema.acts.mapOnValues
+      (λ entry => actionSchemaEntryToEntityData entry.validationView)
+    let entities := Data.Map.make (v.entities.toList ++ actionEntities.toList)
+    runAndTime (λ () => v.schema.validateEntities entities)
+
+/-- Validate a request against a partial schema. -/
+@[export validateRequestPartialSchema] unsafe def validateRequestPartialSchemaFFI (req : ByteArray) : String :=
+  runFfiM do
+    let v ← (@Proto.Message.interpret? Proto.RequestValidationRequest) req |>.mapError (s!"failed to parse input: {·}")
+    runAndTime (λ () => v.schema.validateRequest v.request)
+
+/-- Compare partial-schema linking with the request's expected result. -/
+@[export linkPartialSchemas] unsafe def linkPartialSchemasFFI (req : ByteArray) : String :=
+  runFfiM do
+    let v ← (@Proto.Message.interpret? Proto.PartialSchemaLinkRequest) req |>.mapError (s!"failed to parse input: {·}")
+    runAndTime (λ () => checkLink v.first v.second v.linked)
 
 ------------------------------------ Cedar Symbolic Compiler ------------------------------------
 
@@ -182,7 +213,7 @@ def parseCheckPolicyReq (schema : Schema) (req : ByteArray) : Except String Comp
     | none => .error s!"failed to get environment from requestEnv (PrincipalType: {request.principal}, ActionName: {request.action}, ResourceType: {request.resource})"
     | some env => .ok env
   let _ ← env.validateWellFormed |>.mapError (s!"failed to validate environment (PrincipalType: {request.principal}, ActionName: {request.action}, ResourceType: {request.resource}): {·}")
-  let cp ← CompiledPolicy.compile policy env |>.mapError (s!"failed to compile policy for requestEnv (PrincipalType: {request.principal}, ActionName: {request.action}, ResourceType: {request.resource}): {·}")
+  let cp ← CompiledPolicy.compile policy (CompiledSchema.compile schema) env.reqty |>.mapError (s!"failed to compile policy for requestEnv (PrincipalType: {request.principal}, ActionName: {request.action}, ResourceType: {request.resource}): {·}")
   return cp
 
 /--
@@ -202,7 +233,7 @@ def parseCheckPoliciesReq (schema : Schema) (req : ByteArray) : Except String Co
   let env ← match schema.environment? request.principal request.resource request.action with
     | none => .error s!"failed to get environment from requestEnv (PrincipalType: {request.principal}, ActionName: {request.action}, ResourceType: {request.resource})"
     | some env => .ok env
-  CompiledPolicySet.compile policySet env |>.mapError (s!"failed to validate policy for requestEnv (PrincipalType: {request.principal}, ActionName: {request.action}, ResourceType: {request.resource}): {·}")
+  CompiledPolicySet.compile policySet (CompiledSchema.compile schema) env.reqty |>.mapError (s!"failed to validate policy for requestEnv (PrincipalType: {request.principal}, ActionName: {request.action}, ResourceType: {request.resource}): {·}")
 
 /--
   `req`: binary protobuf for an `CheckPolicySetRequest`
@@ -222,8 +253,9 @@ def parseComparePolicySetsReq (schema : Schema) (req : ByteArray) : Except Strin
   let env ← match schema.environment? request.principal request.resource request.action with
     | none => .error s!"failed to get environment from requestEnv (PrincipalType: {request.principal}, ActionName: {request.action}, ResourceType: {request.resource})"
     | some env => .ok env
-  let cpSrcPolicySet ← CompiledPolicySet.compile srcPolicySet env |>.mapError (s!"failed to validate src policies for requestEnv (PrincipalType : {request.principal}, ActionName: {request.action}, ResourceType: {request.resource}): {·}")
-  let cpTgtPolicySet ← CompiledPolicySet.compile tgtPolicySet env |>.mapError (s!"failed to validate tgt policies for requestEnv (PrincipalType : {request.principal}, ActionName: {request.action}, ResourceType: {request.resource}): {·}")
+  let cs := CompiledSchema.compile schema
+  let cpSrcPolicySet ← CompiledPolicySet.compile srcPolicySet cs env.reqty |>.mapError (s!"failed to validate src policies for requestEnv (PrincipalType : {request.principal}, ActionName: {request.action}, ResourceType: {request.resource}): {·}")
+  let cpTgtPolicySet ← CompiledPolicySet.compile tgtPolicySet cs env.reqty |>.mapError (s!"failed to validate tgt policies for requestEnv (PrincipalType : {request.principal}, ActionName: {request.action}, ResourceType: {request.resource}): {·}")
   return (cpSrcPolicySet, cpTgtPolicySet)
 
 /--
@@ -239,8 +271,9 @@ def parseComparePoliciesReq (schema : Schema) (req : ByteArray) : Except String 
   let env ← match schema.environment? request.principal request.resource request.action with
     | none => .error s!"failed to get environment from requestEnv (PrincipalType: {request.principal}, ActionName: {request.action}, ResourceType: {request.resource})"
     | some env => .ok env
-  let cp₁ ← CompiledPolicy.compile p₁ env |>.mapError (s!"failed to validate first policy for requestEnv (PrincipalType : {request.principal}, ActionName: {request.action}, ResourceType: {request.resource}): {·}")
-  let cp₂ ← CompiledPolicy.compile p₂ env |>.mapError (s!"failed to validate first policy for requestEnv (PrincipalType : {request.principal}, ActionName: {request.action}, ResourceType: {request.resource}): {·}")
+  let cs := CompiledSchema.compile schema
+  let cp₁ ← CompiledPolicy.compile p₁ cs env.reqty |>.mapError (s!"failed to validate first policy for requestEnv (PrincipalType : {request.principal}, ActionName: {request.action}, ResourceType: {request.resource}): {·}")
+  let cp₂ ← CompiledPolicy.compile p₂ cs env.reqty |>.mapError (s!"failed to validate first policy for requestEnv (PrincipalType : {request.principal}, ActionName: {request.action}, ResourceType: {request.resource}): {·}")
   return (cp₁, cp₂)
 
 /--

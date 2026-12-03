@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-use crate::err::{while_doing, Error, Result};
+use crate::err::{Error, Result};
 use crate::schema_gen::SchemaGen;
 use crate::size_hint_utils::{size_hint_for_choose, size_hint_for_ratio};
 use arbitrary::{Arbitrary, Unstructured};
@@ -25,89 +25,119 @@ use indexmap::{IndexMap, IndexSet};
 use nonempty::NonEmpty;
 use smol_str::SmolStr;
 
-/// EntityUIDs with the mappings to their indices in the container.
-/// This is used to generate an entity that is lexicographically smaller/greater than the input entity.
-#[derive(Debug, Clone)]
-struct EntityUIDs {
-    pub indices: IndexMap<EntityUID, usize>,
-    pub uids: Vec<EntityUID>,
-}
+/// Expected number of edges in an entity graph (the entity hierarchy), and half
+/// the most it can have (see [`arbitrary_edges`]). Higher
+/// than the type/action graphs so individual hierarchies stay interesting,
+/// since the entity graph is a DAG and its closure is cheaper than a cyclic
+/// type graph's.
+pub const ENTITY_EDGE_BUDGET: u64 = 16;
 
-impl From<Vec<EntityUID>> for EntityUIDs {
-    fn from(value: Vec<EntityUID>) -> Self {
-        Self {
-            indices: (0..value.len())
-                .map(|idx| (value[idx].clone(), idx))
-                .collect(),
-            uids: value,
-        }
-    }
-}
+/// Expected number of edges in a type or action graph, and half the most it can
+/// have (see [`arbitrary_edges`]). Kept low: the entity-type
+/// graph may be cyclic and its transitive closure feeds the allowed parent types
+/// per entity, so a dense type graph multiplies entity-level density.
+pub const TYPE_EDGE_BUDGET: u64 = 4;
 
-impl FromIterator<EntityUID> for EntityUIDs {
-    fn from_iter<T: IntoIterator<Item = EntityUID>>(iter: T) -> Self {
-        let uids: Vec<EntityUID> = iter.into_iter().collect();
-        uids.into()
+/// Choose the edges of a graph, as indices into its `num_candidates` candidate edges, in increasing
+/// order: first how many, uniformly in `0..=min(2 * budget, num_candidates)` (so `budget` on average,
+/// or half the candidates in a graph smaller than that), then which, each a distinct candidate drawn
+/// uniformly.
+///
+/// The number of edges is decided before any endpoint is, so it is at most `2 * budget` whatever the
+/// bytes are. Spending a byte per candidate edge instead (one weighted coin each) makes the graph a
+/// function of the byte pattern: a run of a byte that lands every coin on "edge" (`0x00` for
+/// `ratio(1, d)`; any byte that is `d - 1` mod `d` for a draw in `0..=d-1`) yields a near-complete
+/// graph, whose transitive closure then makes a test case slow.
+pub fn arbitrary_edges(
+    u: &mut Unstructured<'_>,
+    num_candidates: usize,
+    budget: u64,
+) -> Result<Vec<usize>> {
+    if u.is_empty() || num_candidates == 0 {
+        return Ok(Vec::new());
     }
-}
-
-impl AsRef<[EntityUID]> for EntityUIDs {
-    fn as_ref(&self) -> &[EntityUID] {
-        &self.uids
+    let max_edges = (2 * budget).min(num_candidates as u64) as usize;
+    let num_edges = u.int_in_range(0..=max_edges)?;
+    // A partial Fisher-Yates shuffle: distinct indices, and a fixed number of draws even when `u`
+    // runs out (each draw then returns the bottom of its range).
+    let mut indices: Vec<usize> = (0..num_candidates).collect();
+    for i in 0..num_edges {
+        let j = u.int_in_range(i..=num_candidates - 1)?;
+        indices.swap(i, j);
     }
-}
-
-impl EntityUIDs {
-    // Get a slice of `EntityUID`s whose indices are greater than `uid`'s
-    // INVARIANT: `uid` is in `indices`
-    fn get_slice_after_uid(&self, uid: &EntityUID) -> &[EntityUID] {
-        let idx = self.indices[uid];
-        &self.uids[idx + 1..]
-    }
+    let mut edges = indices[..num_edges].to_vec();
+    edges.sort_unstable();
+    Ok(edges)
 }
 
 /// Contains data about an entity hierarchy
 #[derive(Debug, Clone)]
 pub struct Hierarchy {
     /// maps EntityUID to the corresponding Entity
+    ///
+    /// The order of entities in this map is used to guarantee an acyclic hierarchy. An entity may
+    /// only have an ancestors which occurs after it in the map. The order of entries in this map
+    /// should _not_ be sorted. E.g., if they are sorted by the default euid ordering, an entity
+    /// could never have an edge to an entity with a type lexicographically before it.
     entities: IndexMap<EntityUID, Entity>,
-    /// Vec of UIDs in the hierarchy, which we keep in sync with the `entities`
-    /// HashMap.
-    /// The reason we have this separately is that is allows us to do
-    /// arbitrary_uid() fast.
-    uids: Vec<EntityUID>,
     /// Map of entity typename to UID, for all UIDs in the hierarchy.
-    /// We keep this in sync with the `entities` HashMap too.
+    /// We keep this in sync with the `entities` IndexMap too.
     /// This is to make arbitrary_uid_with_type() fast.
-    uids_by_type: IndexMap<ast::EntityType, EntityUIDs>,
-    /// Vec of all entity types used by entities in the hierarchy, again kept in
-    /// sync with the `entities` HashMap. Makes `arbitrary_entity_type()` fast.
-    entity_types: Vec<ast::EntityType>,
+    ///
+    /// INVARIANT: The euids in each vector must appear in the same order as in `entities`
+    uids_by_type: IndexMap<ast::EntityType, Vec<EntityUID>>,
 }
 
 impl Hierarchy {
+    /// Create a new `Hierarchy` from the given entities.
+    ///
+    /// `declared_entity_types` are entity types declared in a schema, which should be in the
+    /// hierarchy's type index even if no entity has that type.
+    fn new(
+        entities: IndexMap<EntityUID, Entity>,
+        declared_entity_types: impl IntoIterator<Item = ast::EntityType>,
+    ) -> Self {
+        let mut uids_by_type: IndexMap<ast::EntityType, Vec<EntityUID>> = declared_entity_types
+            .into_iter()
+            .map(|ty| (ty, Vec::new()))
+            .collect();
+        // Inserting into `uids_by_type` vectors in the order we see elements in `entities` satisfies
+        // the invariant on `uids_by_type`
+        for uid in entities.keys() {
+            uids_by_type
+                .entry(uid.entity_type().clone())
+                .or_default()
+                .push(uid.clone());
+        }
+        Self {
+            entities,
+            uids_by_type,
+        }
+    }
+
     /// Create a new `Hierarchy` from the given UIDs, sorted by type (in a
     /// `HashMap` of entity typename to UID). The entities will have no
     /// attributes or parents.
-    pub fn from_uids_by_type(uids_by_type: IndexMap<ast::EntityType, IndexSet<EntityUID>>) -> Self {
-        let uids: Vec<EntityUID> = uids_by_type
+    pub fn from_uids_by_type(
+        uids_by_type: IndexMap<ast::EntityType, IndexSet<EntityUID>>,
+        u: &mut Unstructured<'_>,
+    ) -> Result<Self> {
+        let mut uids: Vec<EntityUID> = uids_by_type
             .values()
             .flat_map(|uids_inner| uids_inner.iter().cloned())
             .collect();
-        let uids_by_type: IndexMap<_, _> = uids_by_type
-            .into_iter()
-            .map(|(n, uids)| (n, EntityUIDs::from_iter(uids)))
-            .collect();
-        let entity_types: Vec<_> = uids_by_type.keys().cloned().collect();
-        Self {
-            entities: uids
-                .iter()
-                .map(|uid| (uid.clone(), Entity::with_uid(uid.clone())))
-                .collect(),
-            uids,
-            uids_by_type,
-            entity_types,
+        // Shuffle the pool, so that entities aren't grouped by type, allowing an edge from an entity
+        // to one with type that would be lower in the ordering.
+        for i in 0..uids.len() {
+            let j = i + u.choose_index(uids.len() - i)?;
+            uids.swap(i, j);
         }
+        let entities = uids
+            .iter()
+            .map(|uid| (uid.clone(), Entity::with_uid(uid.clone())))
+            .collect();
+        // Pass the input's keys so that entity types with no UIDs are still indexed
+        Ok(Self::new(entities, uids_by_type.into_keys()))
     }
 
     /// Generate an arbitrary uid based on the hierarchy (or, with small
@@ -115,25 +145,15 @@ impl Hierarchy {
     pub fn arbitrary_uid(&self, u: &mut Unstructured<'_>) -> Result<EntityUID> {
         // UID that exists or doesn't. 90% of the time pick one that exists
         if u.ratio::<u8>(9, 10)? {
-            let uid = u
-                .choose(&self.uids)
-                .map_err(|e| while_doing("getting an arbitrary uid".into(), e))?;
+            let idx = u.choose_index(self.num_entities())?;
+            let (uid, _) = self
+                .entities
+                .get_index(idx)
+                .expect("choose_index returns an index in the requested range");
             Ok(uid.clone())
         } else {
-            // flip a coin to determine if we at least use an entity _type_
-            // that exists
-            if u.ratio::<u8>(1, 2)? {
-                let typename = u
-                    .choose(&self.entity_types)
-                    .map_err(|e| while_doing("getting an arbitrary entity type".into(), e))?;
-                Ok(EntityUID::from_components(
-                    typename.clone(),
-                    u.arbitrary()?,
-                    None,
-                ))
-            } else {
-                Ok(u.arbitrary()?)
-            }
+            let typename = self.arbitrary_entity_type(u)?;
+            Ok(EntityUID::from_components(typename, u.arbitrary()?, None))
         }
     }
     /// size hint for arbitrary_uid()
@@ -143,10 +163,10 @@ impl Hierarchy {
             arbitrary::size_hint::or(
                 // exists case
                 size_hint_for_choose(None),
-                // not-exists case; both branches should lead to a similar cost
+                // not-exists case
                 arbitrary::size_hint::and(
-                    size_hint_for_ratio(1, 2),
-                    <EntityUID as Arbitrary>::size_hint(depth),
+                    Self::arbitrary_entity_type_size_hint(depth),
+                    <Eid as Arbitrary>::size_hint(depth),
                 ),
             ),
         )
@@ -198,11 +218,26 @@ impl Hierarchy {
         // entity type that is used by some entity or isn't. 90% of the time
         // pick one that is used.
         if u.ratio::<u8>(9, 10)? {
-            let ety = u.choose(&self.entity_types)?;
+            let idx = u.choose_index(self.uids_by_type.len())?;
+            let (ety, _) = self
+                .uids_by_type
+                .get_index(idx)
+                .expect("choose_index returns an index in the requested range");
             Ok(ety.clone())
         } else {
             Ok(u.arbitrary()?)
         }
+    }
+
+    /// size hint for arbitrary_entity_type()
+    pub fn arbitrary_entity_type_size_hint(depth: usize) -> (usize, Option<usize>) {
+        arbitrary::size_hint::and(
+            size_hint_for_ratio(9, 10),
+            arbitrary::size_hint::or(
+                size_hint_for_choose(None),
+                <ast::EntityType as Arbitrary>::size_hint(depth),
+            ),
+        )
     }
 
     /// Get an Entity object by UID
@@ -217,7 +252,7 @@ impl Hierarchy {
 
     /// How many entities (UIDs) are in the hierarchy
     pub fn num_entities(&self) -> usize {
-        self.uids.len()
+        self.entities.len()
     }
 
     /// Iterate over the Hierarchy's `Entity` objects
@@ -235,47 +270,60 @@ impl Hierarchy {
         self.entities.into_values()
     }
 
-    /// Get the list of UIDs in the Hierarchy, as a slice
-    pub fn uids(&self) -> &[EntityUID] {
-        &self.uids
+    /// Iterator over the UIDs in the hierarchy
+    pub fn uids(&self) -> impl ExactSizeIterator<Item = &EntityUID> + Clone {
+        self.entities.keys()
+    }
+
+    /// Position of `uid` in the hierarchy's arbitrary pool order
+    ///
+    /// Panics if `uid` is not in the hierarchy.
+    fn index_of(&self, uid: &EntityUID) -> usize {
+        self.entities
+            .get_index_of(uid)
+            .expect("uid should be in the hierarchy")
     }
 
     /// Consume the Hierarchy and return a new one, which replaces the entities
     /// with a new set of entities.
     ///
     /// IMPORTANT: To avoid violating internal invariants, the new set of
-    /// entities must have exactly the same UIDs as the old one, with no
-    /// entities added or removed.  All that is allowed to change is the entity
-    /// data attached to each UID.
+    /// entities must have exactly the same UIDs as the old one, in the same
+    /// order, with no entities added or removed. All that is allowed to change
+    /// is the entity data attached to each UID.
     //
     // The main benefit of offering this method vs making callers use a more
-    // generic constructor is that we can move the data structures `uids` and
-    // `uids_by_type` rather than cloning or reconstructing them.
+    // generic constructor is that we can move the data structure
+    // `uids_by_type` rather than cloning or reconstructing it.
     pub fn replace_entities(self, new_entities: IndexMap<EntityUID, Entity>) -> Self {
+        debug_assert!(
+            new_entities.keys().eq(self.entities.keys()),
+            "replace_entities() must preserve the UIDs and their order"
+        );
         Self {
             entities: new_entities,
-            uids: self.uids,
             uids_by_type: self.uids_by_type,
-            entity_types: self.entity_types,
         }
     }
 
+    /// Iterate over the UIDs that come after `entity` in the (arbitrarily
+    /// ordered) pool of UIDs. Adding edges only to these UIDs ensures an acyclic hierarchy.
+    pub fn uids_after(&self, entity: &EntityUID) -> impl ExactSizeIterator<Item = &EntityUID> {
+        self.entities
+            .get_range(self.index_of(entity) + 1..)
+            .expect("range starting at an in-bounds index + 1 is valid")
+            .keys()
+    }
+
     /// Iterate over the UIDs having the given typename
-    /// Also ensure that the returned UIDs is lexicographically larger than the input `EntityUID` if its type is the same as the given typename
-    pub fn uids_for_type(
-        &self,
-        dst_ty: &ast::EntityType,
-        entity: &EntityUID,
-    ) -> Box<dyn Iterator<Item = &EntityUID> + '_> {
+    ///
+    /// Only UIDs that come after `entity` in the (arbitrarily ordered) list of UIDs are returned to
+    /// avoid producing cyclic hierarchies.
+    pub fn uids_for_type(&self, dst_ty: &ast::EntityType, entity: &EntityUID) -> &[EntityUID] {
+        let idx = self.index_of(entity);
         match self.uids_by_type.get(dst_ty) {
-            Some(v) => {
-                if entity.entity_type().to_string() == dst_ty.to_string() {
-                    Box::new(v.get_slice_after_uid(entity).iter())
-                } else {
-                    Box::new(v.as_ref().iter())
-                }
-            }
-            None => Box::new(std::iter::empty()),
+            Some(uids) => &uids[uids.partition_point(|uid| self.index_of(uid) <= idx)..],
+            None => &[],
         }
     }
 }
@@ -303,24 +351,10 @@ impl TryFrom<Hierarchy> for cedar_policy::Entities {
 
 impl From<Entities> for Hierarchy {
     fn from(entities: Entities) -> Hierarchy {
-        let mut uids = Vec::new();
-        let mut uids_by_type: IndexMap<ast::EntityType, IndexSet<&ast::EntityUID>> =
-            IndexMap::new();
-        for e in entities.iter() {
-            let etype = e.uid().entity_type().clone();
-            uids_by_type.entry(etype).or_default().insert(e.uid());
-            uids.push(e.uid().clone());
-        }
-        let entity_types: Vec<_> = uids_by_type.keys().cloned().collect();
-        Hierarchy {
-            uids,
-            uids_by_type: uids_by_type
-                .into_iter()
-                .map(|(k, v)| (k, EntityUIDs::from_iter(v.into_iter().cloned())))
-                .collect(),
-            entities: entities.into_iter().map(|e| (e.uid().clone(), e)).collect(),
-            entity_types,
-        }
+        let mut entities: IndexMap<EntityUID, Entity> =
+            entities.into_iter().map(|e| (e.uid().clone(), e)).collect();
+        entities.sort_keys();
+        Hierarchy::new(entities, [])
     }
 }
 
@@ -424,7 +458,9 @@ impl HierarchyGenerator<'_, '_> {
     /// Generate a `Hierarchy` according to the specified parameters
     pub fn generate(&mut self) -> Result<Hierarchy> {
         let entity_types: IndexSet<ast::EntityType> = match &self.mode {
-            HierarchyGeneratorMode::SchemaBased { schema } => schema.entity_types().collect(),
+            HierarchyGeneratorMode::SchemaBased { schema } => {
+                schema.entity_types().cloned().collect()
+            }
             HierarchyGeneratorMode::Arbitrary { .. } => {
                 // generate a HashSet first to avoid duplicates
                 let entity_types: IndexSet<ast::EntityType> = self.u.arbitrary()?;
@@ -480,49 +516,42 @@ impl HierarchyGenerator<'_, '_> {
                 Ok((name, uids))
             })
             .collect::<Result<IndexMap<ast::EntityType, IndexSet<ast::EntityUID>>>>()?;
-        let hierarchy_no_attrs = Hierarchy::from_uids_by_type(uids_by_type);
+        let hierarchy_no_attrs = Hierarchy::from_uids_by_type(uids_by_type, self.u)?;
+        // The candidate parent edges, `(child, parent)`, in entity order. Only those consistent with
+        // the schema in schema-based mode; otherwise only to uids appearing after the child in the
+        // pool, which makes the hierarchy a DAG (no cycles) without loss of generality.
+        let mut candidates: Vec<(&EntityUID, &EntityUID)> = Vec::new();
+        for uid in hierarchy_no_attrs.entities().map(|e| e.uid()) {
+            match &self.mode {
+                HierarchyGeneratorMode::SchemaBased { schema } => {
+                    for ty in schema.allowed_parent_typenames(uid.entity_type()).unwrap() {
+                        // `uids_for_type` prevent cycles
+                        for parent in hierarchy_no_attrs.uids_for_type(&ty, uid) {
+                            candidates.push((uid, parent));
+                        }
+                    }
+                }
+                HierarchyGeneratorMode::Arbitrary { .. } => {
+                    for parent in hierarchy_no_attrs.uids_after(uid) {
+                        candidates.push((uid, parent));
+                    }
+                }
+            }
+        }
+        let mut parents_of: IndexMap<&EntityUID, IndexSet<EntityUID>> = IndexMap::new();
+        for i in arbitrary_edges(self.u, candidates.len(), ENTITY_EDGE_BUDGET)? {
+            let (child, parent) = candidates[i];
+            parents_of.entry(child).or_default().insert(parent.clone());
+        }
         // now create an entity hierarchy composed of those entity UIDs
         let entities = hierarchy_no_attrs
             .entities()
             .map(|e| e.uid())
             .map(|uid| {
                 let name = uid.entity_type();
-                // choose parents for this entity
-                let mut parents = IndexSet::new();
-                match &self.mode {
-                    HierarchyGeneratorMode::SchemaBased { schema } => {
-                        for ty in schema.allowed_parent_typenames(name).unwrap() {
-                            for possible_parent_uid in
-                            // `uids_for_type` only prevent cycles resulting from self-loops in the entity types graph
-                            // It should be very unlikely where loops involving multiple entity types occur in the schemas
-                            hierarchy_no_attrs.uids_for_type(&ty, uid)
-                            {
-                                if self.u.ratio::<u8>(1, 2)? {
-                                    parents.insert(possible_parent_uid.clone());
-                                }
-                            }
-                        }
-                    }
-                    HierarchyGeneratorMode::Arbitrary { .. } => {
-                        // no schema data.
-                        // for each uid in the pool, flip a weighted coin to decide whether
-                        // to add it as a parent. We only consider uids appearing after the
-                        // given one in the pool; this ensures we get a DAG (no cycles)
-                        // without loss of generality
-                        let this_idx = hierarchy_no_attrs
-                            .uids()
-                            .iter()
-                            .position(|x| x == uid)
-                            .expect("uid should be in the pool");
-                        for pool_uid in &hierarchy_no_attrs.uids()[(this_idx + 1)..] {
-                            if self.u.ratio(1, 3)? {
-                                parents.insert(pool_uid.clone());
-                            }
-                        }
-                        // assert there is no self-edge
-                        assert!(!parents.contains(uid));
-                    }
-                }
+                let parents = parents_of.swap_remove(uid).unwrap_or_default();
+                // assert there is no self-edge
+                assert!(!parents.contains(uid));
                 // generate appropriate attributes for this entity
                 let mut attrs = IndexMap::new();
                 match &self.mode {
@@ -639,5 +668,62 @@ impl HierarchyGenerator<'_, '_> {
     /// size hint for generate()
     pub fn size_hint(_depth: usize) -> (usize, Option<usize>) {
         (0, None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{arbitrary_edges, ENTITY_EDGE_BUDGET, TYPE_EDGE_BUDGET};
+    use arbitrary::Unstructured;
+    use rand::{rng, Rng};
+
+    /// Every buffer of one repeated byte, the pattern that made per-edge coins land on "edge" every
+    /// time, gets at most `2 * budget` distinct, in-range, increasing edges.
+    #[test]
+    fn edges_bounded_for_every_constant_byte() {
+        for budget in [TYPE_EDGE_BUDGET, ENTITY_EDGE_BUDGET] {
+            for num_candidates in [0usize, 1, 3, 50, 1000] {
+                for b in 0..=u8::MAX {
+                    let bytes = vec![b; 4096];
+                    let mut u = Unstructured::new(&bytes);
+                    let edges = arbitrary_edges(&mut u, num_candidates, budget).unwrap();
+                    assert!(edges.len() as u64 <= 2 * budget);
+                    assert!(edges.len() <= num_candidates);
+                    assert!(edges.windows(2).all(|w| w[0] < w[1]));
+                    assert!(edges.iter().all(|&e| e < num_candidates));
+                }
+            }
+        }
+    }
+
+    /// On random bytes the expected number of edges is the budget.
+    #[test]
+    fn edges_average_budget() {
+        let mut rng = rng();
+        let trials = 4000;
+        let mut total = 0usize;
+        for _ in 0..trials {
+            let mut bytes = [0u8; 256];
+            rng.fill_bytes(&mut bytes);
+            let mut u = Unstructured::new(&bytes);
+            total += arbitrary_edges(&mut u, 1000, TYPE_EDGE_BUDGET)
+                .unwrap()
+                .len();
+        }
+        let mean = total as f64 / trials as f64;
+        let budget = TYPE_EDGE_BUDGET as f64;
+        assert!(
+            (mean - budget).abs() < 0.5,
+            "mean {mean} far from budget {budget}"
+        );
+    }
+
+    /// An empty buffer gets no edges.
+    #[test]
+    fn no_edges_without_bytes() {
+        let mut u = Unstructured::new(&[]);
+        assert!(arbitrary_edges(&mut u, 100, ENTITY_EDGE_BUDGET)
+            .unwrap()
+            .is_empty());
     }
 }

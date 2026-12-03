@@ -14,9 +14,19 @@
  limitations under the License.
 -/
 
-import Cedar.Validation
-import Cedar.Thm.Data
-import Cedar.Thm.Validation.Pruning.EnvFilter
+module
+
+public import Cedar.Validation
+public import Cedar.Thm.Data
+public import Cedar.Thm.Validation.Pruning.EnvFilter
+import all Cedar.Data.Map -- unfolds `Map.findOrErr`
+import all Cedar.Spec.Policy -- unfolds `Scope.toExpr`, `PrincipalScope.toExpr`, `Var.inEntityUID`, ...
+import all Cedar.Validation.Subtyping -- unfolds `lub?`
+import all Cedar.Spec.Template -- unfolds `Template.link?`, `ScopeTemplate.link?`, ...
+import all Cedar.Validation.Typechecker -- unfolds `typeOf`, `typeOfAnd`, `typeOfVar`, ...
+import all Cedar.Validation.TypedExpr -- unfolds `TypedExpr.typeOf`
+import all Cedar.Validation.Types -- unfolds `TypeEnv.descendentOf`
+import all Cedar.Validation.Validator -- unfolds `typecheckPolicy`, `substituteAction`, `mapOnVars`, ...
 
 /-!
 Template validation, and the exactness of pruning its slot candidates.
@@ -51,6 +61,8 @@ Results:
 The classification counts errors rather than reporting the first one, so it
 does not depend on the order in which combinations are checked.
 -/
+
+@[expose] public section
 
 namespace Cedar.Thm.Pruning
 
@@ -198,9 +210,11 @@ theorem scope_typed_exact {env : TypeEnv} {s : Scope} {v : Var} {ety : EntityTyp
       TypedExpr.typeOf, scopeBool]
     first
     | (by_cases h1 : ety' = env.reqty.principal <;>
-       by_cases h2 : env.descendentOf env.reqty.principal uid.ty = true <;> simp [h1, h2])
+       by_cases h2 : env.descendentOf env.reqty.principal uid.ty = true <;> simp [h1, h2] <;>
+       exact ⟨_, ⟨rfl, rfl⟩, rfl⟩)
     | (by_cases h1 : ety' = env.reqty.resource <;>
-       by_cases h2 : env.descendentOf env.reqty.resource uid.ty = true <;> simp [h1, h2])
+       by_cases h2 : env.descendentOf env.reqty.resource uid.ty = true <;> simp [h1, h2]
+       exact ⟨_, ⟨rfl, rfl⟩, rfl⟩)
 
 theorem inst_uidsValid {env : TypeEnv} {s : ScopeTemplate} {u : EntityUID}
   (hs : s.litsValid env = true) (hu : validUID env u = true) :
@@ -703,7 +717,7 @@ theorem template_type_error_iff (keep : Combo → Bool) (t : Template) (id : Pol
 
 ----- Links -----
 
-theorem uidOrSlot_link {slotEnv : SlotEnv} {x : EntityUIDOrSlot} {e : EntityUID}
+private theorem uidOrSlot_link {slotEnv : SlotEnv} {x : EntityUIDOrSlot} {e : EntityUID}
   (h : x.link? slotEnv = .ok e) (u₀ : EntityUID) :
   ∃ u, e = x.inst u ∧ (u = u₀ ∨ ∃ sid, slotEnv.find? sid = some u) := by
   cases x with
@@ -718,7 +732,7 @@ theorem uidOrSlot_link {slotEnv : SlotEnv} {x : EntityUIDOrSlot} {e : EntityUID}
       simp only [hf, Except.ok.injEq] at h
       exact ⟨w, by simp [EntityUIDOrSlot.inst, h], Or.inr ⟨sid, hf⟩⟩
 
-theorem scopeTemplate_link {slotEnv : SlotEnv} {s : ScopeTemplate} {s' : Scope}
+private theorem scopeTemplate_link {slotEnv : SlotEnv} {s : ScopeTemplate} {s' : Scope}
   (h : s.link? slotEnv = .ok s') (u₀ : EntityUID) :
   ∃ u, s' = s.inst u ∧ (u = u₀ ∨ ∃ sid, slotEnv.find? sid = some u) := by
   cases s with
@@ -800,7 +814,7 @@ theorem mapM_ok_of_no_err {α β ε} (f : α → Except ε β) :
     obtain ⟨ys, hys⟩ := ih (λ x' hx' => h x' (List.mem_cons_of_mem _ hx'))
     cases hf : f x with
     | error _ => have := h x List.mem_cons_self; simp [hf, isErr] at this
-    | ok y => exact ⟨y :: ys, by simp [List.mapM_cons, hf, hys]⟩
+    | ok y => exact ⟨y :: ys, by simp [List.mapM_cons, hf, hys]; rfl⟩
 
 /--
 The linked policy then validates or is reported impossible, provided its
