@@ -1395,9 +1395,10 @@ fn record_type_with_attr(attr_name: SmolStr, attr_type: Type) -> Type {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::schema::Schema;
+    use crate::schema_gen::ValidatorSchema as GenSchema;
     use cedar_policy_core::ast::ExprKind;
-    use cedar_policy_core::validator::{json_schema, RawName};
+    use cedar_policy_core::extensions::Extensions;
+    use cedar_policy_core::validator::ValidatorSchema as CoreSchema;
     use rand::{rngs::StdRng, Rng, SeedableRng};
 
     // Arbitrary function calls deliberately produce wrong arities, which would
@@ -1426,18 +1427,17 @@ mod tests {
 
     /// Arities of every `isInRange` call the type-directed generator produces
     /// when asked for boolean expressions.
-    #[allow(deprecated)]
     fn generated_is_in_range_arities() -> Vec<usize> {
-        let fragment = json_schema::Fragment::<RawName>::from_json_file(SCHEMA_STR.as_bytes())
+        let vschema = CoreSchema::from_json_str(SCHEMA_STR, Extensions::all_available())
             .expect("schema str should be valid");
         let mut rng = StdRng::seed_from_u64(1234);
         let mut schema_bytes = [0; 4096];
         rng.fill_bytes(&mut schema_bytes);
         // Generate the schema from its own bytes: it consumes most of a buffer,
         // leaving too few for expression generation to be interesting.
-        let schema = Schema::from_raw_schemafrag(
-            fragment,
-            TEST_SETTINGS,
+        let schema = GenSchema::new(
+            &vschema,
+            &TEST_SETTINGS,
             &mut Unstructured::new(&schema_bytes),
         )
         .expect("failed to generate schema");
