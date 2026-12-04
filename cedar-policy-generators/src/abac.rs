@@ -29,6 +29,7 @@ use smol_str::{SmolStr, ToSmolStr};
 use std::collections::BTreeMap;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::ops::{Deref, DerefMut};
+use std::sync::LazyLock;
 use thiserror::Error;
 
 // Mutate a hypothetically valid string (randomly).
@@ -374,6 +375,20 @@ pub struct AvailableExtensionFunctions {
 impl AvailableExtensionFunctions {
     /// Create a new `AvailableExtensionFunctions` object based on the given `settings`
     pub fn create(settings: &ABACSettings) -> Self {
+        // Building the table parses every function name, which we'd like to avoid doing for every
+        // fuzz target input.
+        static MATCH_TYPES: LazyLock<AvailableExtensionFunctions> =
+            LazyLock::new(|| AvailableExtensionFunctions::build(true));
+        static NO_MATCH_TYPES: LazyLock<AvailableExtensionFunctions> =
+            LazyLock::new(|| AvailableExtensionFunctions::build(false));
+        if settings.match_types {
+            MATCH_TYPES.clone()
+        } else {
+            NO_MATCH_TYPES.clone()
+        }
+    }
+
+    fn build(match_types: bool) -> Self {
         let available_ext_funcs = vec![
             AvailableExtensionFunction {
                 name: Name::parse_unqualified_name("ip").expect("should be a valid identifier"),
@@ -552,7 +567,7 @@ impl AvailableExtensionFunctions {
             .collect::<Vec<_>>();
         let mut constructors_by_type: IndexMap<Type, Vec<AvailableExtensionFunction>> =
             IndexMap::new();
-        if settings.match_types {
+        if match_types {
             for func in &constructors {
                 constructors_by_type
                     .entry(func.return_ty.clone())
@@ -561,7 +576,7 @@ impl AvailableExtensionFunctions {
             }
         }
         let mut all_by_type: IndexMap<Type, Vec<AvailableExtensionFunction>> = IndexMap::new();
-        if settings.match_types {
+        if match_types {
             for func in &available_ext_funcs {
                 all_by_type
                     .entry(func.return_ty.clone())
