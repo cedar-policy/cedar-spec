@@ -16,4 +16,5 @@
 # Build command needed for linking Lean lib with Rust code
 cd ../cedar-lean/
 lake update
+lake build parsers
 lake build Cedar:static Protobuf:static CedarProto:static Cedar.SymCC:static CedarFFI:static Batteries:static
