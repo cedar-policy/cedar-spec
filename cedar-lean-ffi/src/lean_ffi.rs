@@ -27,7 +27,7 @@ use crate::datatypes::{
 };
 use crate::err::FfiError;
 use crate::lean_object::{
-    OwnedLeanObject, call_lean_ffi_takes_obj_and_protobuf,
+    OwnedLeanObject, call_lean_ffi_function, call_lean_ffi_takes_obj_and_protobuf,
     call_lean_ffi_takes_obj_protobuf_and_string, call_lean_ffi_takes_protobuf,
 };
 use crate::messages::*;
@@ -230,6 +230,8 @@ unsafe extern "C" {
     fn checkEvaluate(req: *mut lean_object) -> *mut lean_object;
     fn validateEntities(req: *mut lean_object) -> *mut lean_object;
     fn validateRequest(req: *mut lean_object) -> *mut lean_object;
+    fn parseRequestJson(req: *mut lean_object) -> *mut lean_object;
+    fn parseRequestJsonEq(json: *mut lean_object, req: *mut lean_object) -> *mut lean_object;
     fn validateEntitiesPartialSchema(req: *mut lean_object) -> *mut lean_object;
     fn validateRequestPartialSchema(req: *mut lean_object) -> *mut lean_object;
     fn linkPartialSchemas(req: *mut lean_object) -> *mut lean_object;
@@ -1206,6 +1208,60 @@ impl CedarLeanFfi {
     ) -> Result<ValidationResponse, FfiError> {
         Ok(self
             .validate_entities_timed(schema, entities)?
+            .take_result())
+    }
+
+    /// Calls the lean backend to parse `json` as a JSON request (without a schema). The
+    /// result is `Ok(())` if Lean accepts the document, and `Error("<category>: <message>")`
+    /// otherwise. Categories are `json`, `shape`, `name`, `unsupported`, and `extension`.
+    pub fn parse_request_json_timed(
+        &self,
+        json: &str,
+    ) -> Result<TimedResult<ValidationResponse>, FfiError> {
+        let response = unsafe {
+            call_lean_ffi_function(
+                parseRequestJson,
+                OwnedLeanObject::new_array_from_buf(json.as_bytes()),
+            )
+        };
+        match response.as_borrowed().deserialize_into()? {
+            ResultDef::Ok(res) => Ok(TimedResult::from_def(res)),
+            ResultDef::Error(s) => Err(FfiError::LeanBackendError(s)),
+        }
+    }
+    pub fn parse_request_json(&self, json: &str) -> Result<ValidationResponse, FfiError> {
+        Ok(self.parse_request_json_timed(json)?.take_result())
+    }
+
+    /// Calls the lean backend to parse `json` as a JSON request (without a schema) and to
+    /// compare the result with `request`, which Rust read from the same document. The result is
+    /// `Ok(())` if Lean accepts the document and reads the same request, `Error("<category>:
+    /// <message>")` if Lean rejects it, and `Error("mismatch: ...")` if Lean reads a different
+    /// request.
+    pub fn parse_request_json_eq_timed(
+        &self,
+        json: &str,
+        request: &Request,
+    ) -> Result<TimedResult<ValidationResponse>, FfiError> {
+        let response = unsafe {
+            call_lean_ffi_takes_obj_and_protobuf(
+                parseRequestJsonEq,
+                OwnedLeanObject::new_array_from_buf(json.as_bytes()),
+                &cedar_policy::proto::models::Request::from(request),
+            )
+        };
+        match response.as_borrowed().deserialize_into()? {
+            ResultDef::Ok(res) => Ok(TimedResult::from_def(res)),
+            ResultDef::Error(s) => Err(FfiError::LeanBackendError(s)),
+        }
+    }
+    pub fn parse_request_json_eq(
+        &self,
+        json: &str,
+        request: &Request,
+    ) -> Result<ValidationResponse, FfiError> {
+        Ok(self
+            .parse_request_json_eq_timed(json, request)?
             .take_result())
     }
 

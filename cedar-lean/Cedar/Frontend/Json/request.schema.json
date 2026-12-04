@@ -1,0 +1,366 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/cedar-policy/cedar-spec/cedar-lean/Cedar/Frontend/Json/request.schema.json",
+  "title": "Cedar request (JSON, no Cedar schema, no partial values)",
+  "description": "Documents accepted by Cedar.Frontend.Json.parseRequest. Partial values are not modeled: `unknown` is not an extension function here, and an object that is not an escape is a record whatever its keys. The three uids are read like `EntityUidJson` and the context like an entity attribute value (`CedarValueJson`) that must be a record, as in cedar-policy-core entities::json. The top-level object has the shape of `JsonRequest` in cedar-testing (all four keys, no others). This schema accepts exactly the documents the Lean parser accepts, except for these properties that JSON Schema cannot express: (1) object keys must be unique; (2) integers are read from their lexical form, so 1.0 and 1e2 are valid `integer`s here but Lean rejects 1.0 and accepts 1e2, and Rust rejects both; (3) a duplicate-free object is not distinguished from one with duplicate keys (see (1)); (4) the arguments of an __extn call must make the call succeed, e.g. decimal(\"x\") is rejected by the parser; the function name and the shape are checked here, not the arguments.",
+  "type": "object",
+  "required": [
+    "principal",
+    "action",
+    "resource",
+    "context"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "principal": {
+      "$ref": "#/$defs/EntityUid"
+    },
+    "action": {
+      "$ref": "#/$defs/EntityUid"
+    },
+    "resource": {
+      "$ref": "#/$defs/EntityUid"
+    },
+    "context": {
+      "$ref": "#/$defs/Record"
+    }
+  },
+  "$defs": {
+    "Name": {
+      "description": "Ident (:: Ident)* with no whitespace or comments. A component is [_a-zA-Z][_a-zA-Z0-9]* other than true, false, in, has, like, is, if, then, else and __cedar. Entity types are Names.",
+      "type": "string",
+      "pattern": "^(?!(?:true|false|in|has|like|is|if|then|else|__cedar)(?:::|$))[_a-zA-Z][_a-zA-Z0-9]*(?:::(?!(?:true|false|in|has|like|is|if|then|else|__cedar)(?:::|$))[_a-zA-Z][_a-zA-Z0-9]*)*$"
+    },
+    "TypeAndIdShape": {
+      "description": "Has string `type` and `id`. Additional properties are allowed and ignored. This is the shape Rust matches before it checks the name in `type`.",
+      "type": "object",
+      "required": [
+        "type",
+        "id"
+      ],
+      "properties": {
+        "type": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        }
+      }
+    },
+    "TypeAndId": {
+      "description": "TypeAndIdShape whose `type` is a Name.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/TypeAndIdShape"
+        },
+        {
+          "properties": {
+            "type": {
+              "$ref": "#/$defs/Name"
+            }
+          }
+        }
+      ]
+    },
+    "EntityUid": {
+      "description": "If the object has an `__entity` key with a TypeAndIdShape value, that value is the uid and must be a TypeAndId. Otherwise the object itself must be a TypeAndId. A string-valued `__expr` key rejects the object, whatever the other keys are, because Rust matches the removed __expr escape first. Additional properties are ignored.",
+      "type": "object",
+      "not": {
+        "type": "object",
+        "required": [
+          "__expr"
+        ],
+        "properties": {
+          "__expr": {
+            "type": "string"
+          }
+        }
+      },
+      "if": {
+        "required": [
+          "__entity"
+        ],
+        "properties": {
+          "__entity": {
+            "$ref": "#/$defs/TypeAndIdShape"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "__entity": {
+            "$ref": "#/$defs/TypeAndId"
+          }
+        }
+      },
+      "else": {
+        "$ref": "#/$defs/TypeAndId"
+      }
+    },
+    "CedarValue": {
+      "description": "null is rejected. A JSON object is first checked for the three escape shapes (ExprShape, EntityShape, ExtnShape). One with an escape shape is an escape. Anything else is a Record.",
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "description": "Integer in [-2^63, 2^63 - 1].",
+          "type": "integer",
+          "minimum": -9223372036854775808,
+          "maximum": 9223372036854775807
+        },
+        {
+          "type": "string"
+        },
+        {
+          "description": "Set. Duplicate elements collapse.",
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/CedarValue"
+          }
+        },
+        {
+          "$ref": "#/$defs/EntityEscape"
+        },
+        {
+          "$ref": "#/$defs/ExtnEscape"
+        },
+        {
+          "$ref": "#/$defs/Record"
+        }
+      ]
+    },
+    "ExprShape": {
+      "type": "object",
+      "required": [
+        "__expr"
+      ],
+      "maxProperties": 1,
+      "properties": {
+        "__expr": {
+          "type": "string"
+        }
+      }
+    },
+    "EntityShape": {
+      "type": "object",
+      "required": [
+        "__entity"
+      ],
+      "maxProperties": 1,
+      "properties": {
+        "__entity": {
+          "$ref": "#/$defs/TypeAndIdShape"
+        }
+      },
+      "description": "Single key __entity whose value has string `type` and `id` and at least two keys."
+    },
+    "ExtnShape": {
+      "type": "object",
+      "required": [
+        "__extn"
+      ],
+      "maxProperties": 1,
+      "properties": {
+        "__extn": {
+          "type": "object",
+          "minProperties": 2,
+          "required": [
+            "fn"
+          ],
+          "properties": {
+            "fn": {
+              "type": "string"
+            }
+          },
+          "anyOf": [
+            {
+              "required": [
+                "arg"
+              ]
+            },
+            {
+              "required": [
+                "args"
+              ],
+              "properties": {
+                "args": {
+                  "type": "array"
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "EntityEscape": {
+      "description": "EntityShape whose `type` is a Name. With an invalid Name the value is rejected; it is not a record.",
+      "type": "object",
+      "required": [
+        "__entity"
+      ],
+      "maxProperties": 1,
+      "properties": {
+        "__entity": {
+          "allOf": [
+            {
+              "$ref": "#/$defs/ValueTypeAndId"
+            },
+            {
+              "minProperties": 2
+            }
+          ]
+        }
+      }
+    },
+    "ExtnEscape": {
+      "description": "ExtnShape whose `fn` is an unqualified function of the extension table, evaluated by the parser. `unknown` is not in the table. `arg` is used if present; otherwise `args`. The keys of the payload other than fn, arg and args are ignored, but they must be RawJson, and so must `args` when `arg` is used.",
+      "type": "object",
+      "required": [
+        "__extn"
+      ],
+      "maxProperties": 1,
+      "properties": {
+        "__extn": {
+          "type": "object",
+          "minProperties": 2,
+          "required": [
+            "fn"
+          ],
+          "properties": {
+            "fn": {
+              "enum": [
+                "decimal",
+                "lessThan",
+                "lessThanOrEqual",
+                "greaterThan",
+                "greaterThanOrEqual",
+                "ip",
+                "isIpv4",
+                "isIpv6",
+                "isLoopback",
+                "isMulticast",
+                "isInRange",
+                "datetime",
+                "duration",
+                "offset",
+                "durationSince",
+                "toDate",
+                "toTime",
+                "toMilliseconds",
+                "toSeconds",
+                "toMinutes",
+                "toHours",
+                "toDays"
+              ]
+            },
+            "args": {
+              "$ref": "#/$defs/RawJson"
+            }
+          },
+          "oneOf": [
+            {
+              "required": [
+                "arg"
+              ],
+              "properties": {
+                "arg": {
+                  "$ref": "#/$defs/CedarValue"
+                }
+              }
+            },
+            {
+              "not": {
+                "required": [
+                  "arg"
+                ]
+              },
+              "required": [
+                "args"
+              ],
+              "properties": {
+                "args": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/$defs/CedarValue"
+                  }
+                }
+              }
+            }
+          ],
+          "additionalProperties": {
+            "$ref": "#/$defs/RawJson"
+          }
+        }
+      }
+    },
+    "Record": {
+      "description": "Any object with none of the three escape shapes. This includes single-key objects whose key is __entity, __extn or __expr but whose value does not have the escape shape, for example {\"__entity\": {\"type\": \"A\"}} or {\"__expr\": 1}. They are records with an attribute of that name; Rust accepts them in Context::from_json_value (Entity::validate would reject them, but is not called). The context of a request must be a Record: an escape, a set or a scalar is rejected.",
+      "type": "object",
+      "not": {
+        "anyOf": [
+          {
+            "$ref": "#/$defs/ExprShape"
+          },
+          {
+            "$ref": "#/$defs/EntityShape"
+          },
+          {
+            "$ref": "#/$defs/ExtnShape"
+          }
+        ]
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/CedarValue"
+      }
+    },
+    "RawJson": {
+      "description": "Rust first reads a value as RawCedarValueJson: booleans, integers in the i64 range, strings, arrays, objects and null. A float or a larger integer anywhere in a value, including the keys that the escape rules ignore, makes the whole value fail to parse.",
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "boolean"
+        },
+        {
+          "type": "string"
+        },
+        {
+          "type": "integer",
+          "minimum": -9223372036854775808,
+          "maximum": 9223372036854775807
+        },
+        {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/RawJson"
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/RawJson"
+          }
+        }
+      ]
+    },
+    "ValueTypeAndId": {
+      "description": "A TypeAndId inside a value: the keys other than `type` and `id` are ignored, but they must be RawJson.",
+      "allOf": [
+        {
+          "$ref": "#/$defs/TypeAndId"
+        },
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/RawJson"
+          },
+          "properties": {
+            "type": true,
+            "id": true
+          }
+        }
+      ]
+    }
+  }
+}

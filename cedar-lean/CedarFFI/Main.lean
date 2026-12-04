@@ -18,6 +18,7 @@ import Lean.Data.Json.FromToJson
 
 import Cedar.Spec
 import Cedar.Validation
+import Cedar.Frontend.Json.Request
 import Cedar.SymCC
 import Cedar.SymCC.Verifier
 import Cedar.SymCCOpt
@@ -159,6 +160,42 @@ private def asCompleteSchema (ps : PartialSchema) : Except String Schema :=
     let actionEntities := schema.acts.mapOnValues actionSchemaEntryToEntityData
     let entities := Data.Map.make (v.entities.toList ++ actionEntities.toList)
     runAndTime (λ () => validateEntities schema entities)
+
+/--
+  `req`: the UTF-8 bytes of a JSON document (not a protobuf)
+
+  Parses the document as a JSON request `{"principal", "action", "resource", "context"}`, without a
+  schema, and returns a string containing JSON: `ok` if the request parses, or `error` with a message
+  `"<category>: <message>"`, where the categories are those of `JsonError.category`.
+-/
+@[export parseRequestJson] unsafe def parseRequestJsonFFI (req : ByteArray) : String :=
+  runFfiM do
+    let some json := String.fromUTF8? req | throw "input is not valid UTF-8"
+    runAndTime (λ () =>
+      match Cedar.Frontend.Json.parseRequest json with
+      | .ok _ => (.ok () : Except String Unit)
+      | .error e => .error s!"{e.category}: {e.message}")
+
+/--
+  `json`: the UTF-8 bytes of a JSON document (not a protobuf)
+  `req`: binary protobuf for a `Request`, as read by Rust from the same document
+
+  Parses the document as in `parseRequestJson` and compares the result with `req`, using the
+  equality on `Cedar.Spec.Request`. Returns a string containing JSON: `ok` if Lean accepts the
+  document and reads the same request, or `error` with `"<category>: <message>"` if Lean rejects
+  it, or `"mismatch: ..."` with both requests if it reads a different one.
+-/
+@[export parseRequestJsonEq] unsafe def parseRequestJsonEqFFI (json : ByteArray) (req : ByteArray) : String :=
+  runFfiM do
+    let some json := String.fromUTF8? json | throw "input is not valid UTF-8"
+    let rust ← (@Proto.Message.interpret? Proto.Request) req |>.mapError (s!"failed to parse input: {·}")
+    let rust ← rust.toRequest
+    runAndTime (λ () =>
+      match Cedar.Frontend.Json.parseRequest json with
+      | .ok lean =>
+        if lean = rust then (.ok () : Except String Unit)
+        else .error s!"mismatch: Lean read {repr lean}, Rust read {repr rust}"
+      | .error e => .error s!"{e.category}: {e.message}")
 
 /--
   `req`: binary protobuf for a `RequestValidationRequest`
