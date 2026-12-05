@@ -17,8 +17,12 @@
 use arbitrary::Unstructured;
 use cedar_policy::Request;
 use cedar_policy_core::ast;
-use cedar_policy_core::validator::{json_schema::Fragment, RawName};
-use cedar_policy_generators::{hierarchy::Hierarchy, settings::ABACSettings};
+use cedar_policy_core::validator::{json_schema::Fragment, RawName, ValidatorSchema as CoreSchema};
+use cedar_policy_generators::{
+    hierarchy::Hierarchy,
+    schema_gen::{SchemaGen, ValidatorSchema},
+    settings::ABACSettings,
+};
 use rand::{rngs::StdRng, RngExt, SeedableRng};
 
 struct RandomBytes {
@@ -50,13 +54,10 @@ pub fn generate_requests(
     let u = &mut bytes.unstructured(4096);
     let hierarchy: Hierarchy = entities.clone().into();
     let settings = ABACSettings::type_directed();
-    #[expect(
-        deprecated,
-        reason = "from_raw_schemafrag is the only available constructor"
-    )]
-    let schema =
-        cedar_policy_generators::schema::Schema::from_raw_schemafrag(schema.clone(), settings, u)
-            .expect("should be a valid schema fragment");
+    let core_schema =
+        CoreSchema::try_from(schema.clone()).expect("should be a valid schema fragment");
+    let schema = ValidatorSchema::new(&core_schema, &settings, u)
+        .expect("should be able to build a generator schema");
 
     let mut requests: Vec<ast::Request> = Vec::with_capacity(500);
     requests.resize_with(500, || loop {

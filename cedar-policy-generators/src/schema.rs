@@ -31,8 +31,7 @@ use cedar_policy_core::validator::json_schema::{
     CommonType, CommonTypeId, EntityTypeKind, StandardEntityType,
 };
 use cedar_policy_core::validator::{
-    json_schema, AllDefs, ConditionalName, RawName, SchemaError, ValidatorNamespaceDef,
-    ValidatorSchema, ValidatorSchemaFragment,
+    json_schema, ConditionalName, RawName, SchemaError, ValidatorSchema, ValidatorSchemaFragment,
 };
 use indexmap::{IndexMap, IndexSet};
 use nonempty::NonEmpty;
@@ -417,58 +416,6 @@ pub(crate) fn attrs_from_attrs_or_context<'a>(
         }
         json_schema::Type::Type { ty: json_schema::TypeVariant::Record(json_schema::RecordType { attributes, additional_attributes }), .. } => Attributes { attrs: attributes, additional_attrs: *additional_attributes },
         ty => panic!("expected attributes or context to be a record, got {ty:?}"),
-    }
-}
-
-/// Given a [`json_schema::Type`], return all (attribute, type) pairs that occur
-/// inside it
-fn attrs_in_schematype(
-    schema: &json_schema::NamespaceDefinition<ast::InternalName>,
-    schematype: &json_schema::Type<ast::InternalName>,
-) -> Box<dyn Iterator<Item = (SmolStr, json_schema::Type<ast::InternalName>)>> {
-    match schematype {
-        json_schema::Type::Type { ty, .. } => match ty {
-            json_schema::TypeVariant::Boolean => Box::new(std::iter::empty()),
-            json_schema::TypeVariant::Long => Box::new(std::iter::empty()),
-            json_schema::TypeVariant::String => Box::new(std::iter::empty()),
-            json_schema::TypeVariant::Entity { .. } => Box::new(std::iter::empty()),
-            json_schema::TypeVariant::EntityOrCommon { type_name } => {
-                match lookup_common_type(schema, type_name) {
-                    Some(ty) => attrs_in_schematype(schema, ty),
-                    None => {
-                        // it's an entity type, so treat it like we treat entity types
-                        attrs_in_schematype(
-                            schema,
-                            &json_schema::Type::Type {
-                                ty: json_schema::TypeVariant::Entity {
-                                    name: type_name.clone(),
-                                },
-                                loc: type_name.loc().cloned(),
-                            },
-                        )
-                    }
-                }
-            }
-            json_schema::TypeVariant::Extension { .. } => Box::new(std::iter::empty()),
-            json_schema::TypeVariant::Set { element } => attrs_in_schematype(schema, element),
-            json_schema::TypeVariant::Record(json_schema::RecordType { attributes, .. }) => {
-                let toplevel = attributes
-                    .iter()
-                    .map(|(k, v)| (k.clone(), v.ty.clone()))
-                    .collect::<Vec<_>>();
-                let recursed = toplevel
-                    .iter()
-                    .flat_map(|(_, v)| attrs_in_schematype(schema, v))
-                    .collect::<Vec<_>>();
-                Box::new(toplevel.into_iter().chain(recursed))
-            }
-        },
-        json_schema::Type::CommonTypeRef { type_name, .. } => {
-            match lookup_common_type(schema, type_name) {
-                Some(ty) => attrs_in_schematype(schema, ty),
-                None => Box::new(std::iter::empty()), // extension types have no attributes
-            }
-        }
     }
 }
 
@@ -926,177 +873,6 @@ impl Schema {
     /// Get a slice of all of the entity types in this schema
     pub fn entity_types(&self) -> &[ast::EntityType] {
         &self.entity_types
-    }
-
-    /// Create an arbitrary `Schema` based on (compatible with) the given
-    /// Validator `NamespaceDefinition`.
-    ///
-    /// The input is `NamespaceDefinition<RawName>`, meaning that entity and
-    /// common type names may not yet be fully qualified.
-    pub fn from_raw_nsdef(
-        nsdef: json_schema::NamespaceDefinition<RawName>,
-        namespace: Option<ast::Name>,
-        settings: ABACSettings,
-        u: &mut Unstructured<'_>,
-    ) -> Result<Schema> {
-        let namespace_internal: Option<&ast::InternalName> = namespace.as_ref().map(AsRef::as_ref);
-        let mut all_defs = AllDefs::single_fragment(&ValidatorSchemaFragment::from_namespaces([
-            ValidatorNamespaceDef::from_namespace_definition(
-                namespace.clone().map(Into::into),
-                nsdef.clone(),
-            )
-            .map_err(|e| Error::SchemaError(Box::new(e)))?,
-        ]));
-        // Just like in Cedar mark extension types as common types if they don't shadow a
-        // user defined one.
-        for ext_type in Extensions::all_available().ext_types() {
-            if !all_defs.is_defined_as_common(ext_type.as_ref())
-                && !all_defs.is_defined_as_entity(ext_type.as_ref())
-            {
-                all_defs.mark_as_defined_as_common_type(ext_type.as_ref().qualify_with(None));
-            }
-        }
-        Self::from_nsdef(
-            nsdef
-                .conditionally_qualify_type_references(namespace_internal)
-                .fully_qualify_type_references(&all_defs)
-                .unwrap(),
-            namespace,
-            settings,
-            u,
-        )
-    }
-
-    /// Create an arbitrary [`Schema`] based on (compatible with) the given
-    /// [`json_schema::NamespaceDefinition`].
-    ///
-    /// The input is [`json_schema::NamespaceDefinition<ast::InternalName>`], meaning that all
-    /// entity and common type names are expected to already be fully qualified.
-    pub fn from_nsdef(
-        nsdef: json_schema::NamespaceDefinition<ast::InternalName>,
-        namespace: Option<ast::Name>,
-        settings: ABACSettings,
-        u: &mut Unstructured<'_>,
-    ) -> Result<Schema> {
-        let mut principal_types = IndexSet::new();
-        let mut resource_types = IndexSet::new();
-        for atype in nsdef.actions.values() {
-            if let Some(applyspec) = atype.applies_to.as_ref() {
-                principal_types.extend(applyspec.principal_types.iter());
-                resource_types.extend(applyspec.resource_types.iter());
-            }
-        }
-        let attributes = nsdef
-            .common_types
-            .values()
-            .map(|ty| &ty.ty)
-            .chain(
-                nsdef
-                    .entity_types
-                    .values()
-                    .filter_map(|etype| match &etype.kind {
-                        EntityTypeKind::Enum { .. } => None,
-                        EntityTypeKind::Standard(StandardEntityType { shape, .. }) => {
-                            Some(&shape.0)
-                        }
-                    }),
-            )
-            .flat_map(|schematype| attrs_in_schematype(&nsdef, schematype))
-            .collect();
-        let attributes_by_type =
-            build_attributes_by_type(&nsdef, &nsdef.entity_types, namespace.as_ref());
-        let action_ty = EntityType::from_normalized_str("Action")
-            .unwrap()
-            .qualify_with(namespace.as_ref());
-        let actions_euids = nsdef
-            .actions
-            .keys()
-            .map(|name| {
-                EntityUID::from_components(action_ty.clone(), ast::Eid::new(name.clone()), None)
-            })
-            .collect();
-        Ok(Schema {
-            constant_pool: ConstantPool::arbitrary_for_settings(&settings, u)
-                .map_err(|e| while_doing("generating constant pool".into(), e))?,
-            ext_funcs: AvailableExtensionFunctions::create(&settings),
-            settings,
-            entity_types: nsdef
-                .entity_types
-                .keys()
-                .cloned()
-                .map(|k| ast::EntityType::from(ast::Name::from(k)))
-                .collect(),
-            principal_types: principal_types
-                .into_iter()
-                .cloned()
-                .map(|iname| ast::Name::try_from(iname).unwrap().into())
-                .collect(),
-            actions_euids,
-            resource_types: resource_types
-                .into_iter()
-                .cloned()
-                .map(|iname| ast::Name::try_from(iname).unwrap().into())
-                .collect(),
-            attributes,
-            attributes_by_type,
-            entitytypes_by_type: nsdef
-                .entity_types
-                .iter()
-                .map(|(name, et)| {
-                    (
-                        ast::EntityType::from(ast::Name::from(name.clone()))
-                            .qualify_with(namespace.as_ref()),
-                        et.clone(),
-                    )
-                })
-                .collect(),
-            namespace,
-            schema: DebugSchemaAsCedar(nsdef),
-        })
-    }
-
-    /// Create an arbitrary `Schema` based on (compatible with) the given [`json_schema::Fragment`].
-    ///
-    /// The input is [`json_schema::Fragment<RawName>`], meaning that entity and common
-    /// type names may not yet be fully qualified.
-    #[deprecated = "this function may not work after cedar-policy/cedar#1060; refer to cedar-policy/cedar-spec#496"]
-    pub fn from_raw_schemafrag(
-        schemafrag: json_schema::Fragment<RawName>,
-        settings: ABACSettings,
-        u: &mut Unstructured<'_>,
-    ) -> Result<Schema> {
-        let mut nsdefs = schemafrag.0.into_iter();
-        match nsdefs.next() {
-            None => panic!("Empty json_schema::Fragment not supported in this method"),
-            Some((ns, nsdef)) => match nsdefs.next() {
-                Some(_) => unimplemented!(
-                    "json_schema::Fragment with multiple namespaces not yet supported in this method"
-                ),
-                None => Self::from_raw_nsdef(nsdef, ns, settings, u),
-            },
-        }
-    }
-
-    /// Create an arbitrary `Schema` based on (compatible with) the given
-    /// [`json_schema::Fragment`].
-    ///
-    /// The input is [`json_schema::Fragment<ast::InternalName>`], meaning that all
-    /// entity and common type names are expected to already be fully-qualified.
-    pub fn from_schemafrag(
-        schemafrag: json_schema::Fragment<ast::InternalName>,
-        settings: ABACSettings,
-        u: &mut Unstructured<'_>,
-    ) -> Result<Schema> {
-        let mut nsdefs = schemafrag.0.into_iter();
-        match nsdefs.next() {
-            None => panic!("Empty json_schema::Fragment not supported in this method"),
-            Some((ns, nsdef)) => match nsdefs.next() {
-                Some(_) => unimplemented!(
-                    "json_schema::Fragment with multiple namespaces not yet supported in this method"
-                ),
-                None => Self::from_nsdef(nsdef, ns, settings, u),
-            },
-        }
     }
 
     /// Get an `ExprGenerator` for generating expressions that conform to this `Schema`.
@@ -1936,14 +1712,14 @@ impl TryFrom<Schema> for cedar_policy::Schema {
 #[cfg(test)]
 mod tests {
     use super::Schema;
-    use crate::schema_gen::SchemaGen;
+    use crate::schema_gen::{SchemaGen, ValidatorSchema as GenSchema};
     use crate::settings::{ABACSettings, SMT_LIB_MAX_CHAR};
     use arbitrary::Unstructured;
     use cedar_policy_core::ast::{ExprKind, Literal, PatternElem, StaticPolicy};
     use cedar_policy_core::entities::Entities;
     use cedar_policy_core::extensions::Extensions;
-    use cedar_policy_core::validator::{json_schema, CoreSchema, RawName, ValidatorSchema};
-    use rand::{rng, rngs::StdRng, rngs::ThreadRng, Rng, RngExt, SeedableRng};
+    use cedar_policy_core::validator::{CoreSchema, ValidatorSchema};
+    use rand::{rng, rngs::StdRng, Rng, RngExt, SeedableRng};
 
     const RANDOM_BYTE_SIZE: u16 = 1024;
     const ITERATION: u8 = 100;
@@ -2377,22 +2153,44 @@ mod tests {
 
     #[test]
     fn entities_generation_github() {
-        let fragment = json_schema::Fragment::from_json_file(GITHUB_SCHEMA_STR.as_bytes())
-            .expect("schema str should be valid!");
+        let vschema =
+            ValidatorSchema::from_json_str(GITHUB_SCHEMA_STR, Extensions::all_available())
+                .expect("schema str should be valid!");
         let mut rng = rng();
         for _ in 0..ITERATION {
-            assert!(generate_hierarchy_from_schema(&mut rng, fragment.clone()).is_ok());
+            assert!(generate_hierarchy_from_schema(&mut rng, &vschema).is_ok());
         }
     }
 
     #[test]
     fn entities_generation_document_cloud() {
-        let fragment = json_schema::Fragment::from_json_file(DOCUMENT_CLOUD_SCHEMA_STR.as_bytes())
-            .expect("schema str should be valid!");
+        let vschema =
+            ValidatorSchema::from_json_str(DOCUMENT_CLOUD_SCHEMA_STR, Extensions::all_available())
+                .expect("schema str should be valid!");
         let mut rng = rng();
         for _ in 0..ITERATION {
-            assert!(generate_hierarchy_from_schema(&mut rng, fragment.clone()).is_ok());
+            assert!(generate_hierarchy_from_schema(&mut rng, &vschema).is_ok());
         }
+    }
+
+    /// Test that generators don't panic on the schema from cedar-policy/cedar-spec#496
+    #[test]
+    fn entities_generation_cedarschema_builtin_types() {
+        let (vschema, _) = ValidatorSchema::from_cedarschema_str(
+            r#"
+            entity User {
+                id: String,
+                name: String,
+            };
+            "#,
+            Extensions::all_available(),
+        )
+        .expect("schema str should be valid!");
+
+        let entities =
+            generate_hierarchy_from_schema(&mut StdRng::seed_from_u64(4), &vschema).unwrap();
+        let user = entities.iter().next().unwrap();
+        assert_eq!(user.uid().entity_type().to_string(), "User");
     }
 
     const OPTIONAL_CONTEXT_SCHEMA_STR: &str = r#"
@@ -2426,11 +2224,12 @@ mod tests {
     }"#;
 
     #[test]
-    #[allow(deprecated)]
     fn request_generation_optional_context_attrs() {
-        let fragment =
-            json_schema::Fragment::from_json_file(OPTIONAL_CONTEXT_SCHEMA_STR.as_bytes())
-                .expect("schema str should be valid!");
+        let vschema = ValidatorSchema::from_json_str(
+            OPTIONAL_CONTEXT_SCHEMA_STR,
+            Extensions::all_available(),
+        )
+        .expect("schema str should be valid!");
         let mut rng = rng();
         let mut saw_present = false;
         let mut saw_absent = false;
@@ -2438,7 +2237,7 @@ mod tests {
             let mut bytes = [0; RANDOM_BYTE_SIZE as usize];
             rng.fill_bytes(&mut bytes);
             let mut u = Unstructured::new(&bytes);
-            let schema = Schema::from_raw_schemafrag(fragment.clone(), TEST_SETTINGS, &mut u)
+            let schema = GenSchema::new(&vschema, &TEST_SETTINGS, &mut u)
                 .expect("failed to generate schema!");
             let h = schema
                 .arbitrary_hierarchy(&mut u)
@@ -2531,22 +2330,19 @@ mod tests {
         assert!(chars.into_iter().all(|c| c <= SMT_LIB_MAX_CHAR));
     }
 
-    #[allow(deprecated)]
     fn generate_hierarchy_from_schema(
-        rng: &mut ThreadRng,
-        fragment: json_schema::Fragment<RawName>,
+        rng: &mut impl Rng,
+        vschema: &ValidatorSchema,
     ) -> cedar_policy_core::entities::err::Result<Entities> {
         let mut bytes = [0; RANDOM_BYTE_SIZE as usize];
         rng.fill_bytes(&mut bytes);
         let mut u = Unstructured::new(&bytes);
-        let schema = Schema::from_raw_schemafrag(fragment.clone(), TEST_SETTINGS, &mut u)
-            .expect("failed to generate schema!");
+        let schema =
+            GenSchema::new(vschema, &TEST_SETTINGS, &mut u).expect("failed to generate schema!");
         let h = schema
             .arbitrary_hierarchy(&mut u)
             .expect("failed to generate hierarchy!");
-        let vschema =
-            ValidatorSchema::try_from(schema).expect("failed to convert to ValidatorSchema");
-        let coreschema = CoreSchema::new(&vschema);
+        let coreschema = CoreSchema::new(vschema);
         Entities::from_entities(
             h.entities().cloned(),
             Some(&coreschema),

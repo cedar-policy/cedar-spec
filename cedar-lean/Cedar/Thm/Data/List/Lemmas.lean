@@ -21,6 +21,7 @@ import all Cedar.Data.List -- inside this module, we're allowed to unfold defs i
 import Cedar.Thm.Data.Control
 public import Cedar.Thm.Data.List.Basic
 public import Batteries.Data.List.Basic
+import Batteries.Data.Except
 
 /-!
 
@@ -2030,7 +2031,7 @@ public theorem map_restricted_id
       simp [hmem_x]
 
 public theorem findSome?_unique
-  [BEq α] [LawfulBEq α]
+  [BEq α]
   {l : List α} {x : α} {y : β}
   {f : α → Option β}
   (hfind : x ∈ l)
