@@ -110,12 +110,12 @@ public theorem ofInt?_some_toInt {n : Int} {i : Int64} (h : ofInt? n = some i) :
 
 public theorem toInt_nonneg_of_ge_zero {v : Int64} (h : v ≥ 0) : v.toInt ≥ 0 := by
   simp only [GE.ge, LE.le, Int64.le, BitVec.sle, decide_eq_true_eq, toInt_toBitVec] at h
-  rwa [show (0 : Int64).toInt = 0 from by native_decide] at h
+  rwa [show (0 : Int64).toInt = 0 from by decide] at h
 
 public theorem toInt_neg_of_not_ge_zero {v : Int64} (h : ¬(v ≥ 0)) : v.toInt < 0 := by
   simp only [GE.ge, LE.le, Int64.le, Bool.not_eq_true] at h
   simp only [BitVec.sle, decide_eq_false_iff_not, toInt_toBitVec] at h
-  have := show (0 : Int64).toInt = 0 from by native_decide
+  have := show (0 : Int64).toInt = 0 from by decide
   omega
 
 ----- Derivations -----
