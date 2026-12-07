@@ -33,25 +33,25 @@ open Cedar.Spec.Ext.Datetime
 /-- The `Int64` encoding of `MILLISECONDS_PER_DAY`. -/
 private abbrev msPerDay : Int64 := Int64.ofIntChecked MILLISECONDS_PER_DAY (by decide)
 
-private theorem msPerDay_eq : msPerDay = (86400000 : Int64) := by native_decide
-private theorem msPerDay_toInt : msPerDay.toInt = 86400000 := by native_decide
-private theorem msPerDay_gt_one : msPerDay.toInt > 1 := by native_decide
+private theorem msPerDay_eq : msPerDay = (86400000 : Int64) := by decide
+private theorem msPerDay_toInt : msPerDay.toInt = 86400000 := by decide
+private theorem msPerDay_gt_one : msPerDay.toInt > 1 := by decide
 
 private theorem toInt_div_msPerDay (v : Int64) :
   (v / msPerDay).toInt = v.toInt.tdiv msPerDay.toInt := by
   rw [msPerDay_toInt, msPerDay_eq, Int64.toInt_div,
-    show (86400000 : Int64).toInt = (86400000 : Int) from by native_decide]
+    show (86400000 : Int64).toInt = (86400000 : Int) from by decide]
   -- The result of tdiv is in Int64 range because |v / 86400000| ≤ ⌊(2^63-1)/86400000⌋ = 106751991167
   apply Int.bmod_eq_of_le
   · have := Int.tdiv_le_tdiv (by omega : (0 : Int) < 86400000)
       (show -(2 ^ (64 - 1) : Int) ≤ v.toInt from by
         rw [← Int64.toInt_toBitVec]; exact @BitVec.le_toInt 64 v.toBitVec)
-    have : (-(2 : Int) ^ (64 - 1)).tdiv 86400000 = -106751991167 := by native_decide
+    have : (-(2 : Int) ^ (64 - 1)).tdiv 86400000 = -106751991167 := by decide
     omega
   · have := Int.tdiv_le_tdiv (by omega : (0 : Int) < 86400000)
       (show v.toInt ≤ 2 ^ (64 - 1) - 1 from by
         rw [← Int64.toInt_toBitVec]; have := @BitVec.toInt_lt 64 v.toBitVec; omega)
-    have : ((2 : Int) ^ (64 - 1) - 1).tdiv 86400000 = 106751991167 := by native_decide
+    have : ((2 : Int) ^ (64 - 1) - 1).tdiv 86400000 = 106751991167 := by decide
     omega
 
 private theorem toInt_mod_msPerDay (v : Int64) :
@@ -95,7 +95,7 @@ public theorem toDate_eq_smod (datetime : Spec.Ext.Datetime) :
       simp only [BEq.beq, decide_eq_true_eq] at h_mod_zero
       have h_tmod_zero : v.toInt.tmod 86400000 = 0 := by
         rw [← hmod, h_mod_zero]
-        exact show (0 : Int64).toInt = 0 from by native_decide
+        exact show (0 : Int64).toInt = 0 from by decide
       have h_fmod_zero : v.toInt.fmod 86400000 = 0 := by
         have : (86400000 : Int) ∣ v.toInt := (Int.dvd_iff_tmod_eq_zero).mpr h_tmod_zero
         simp only [Int.fmod_eq_tmod, this, ↓reduceIte]; omega
@@ -107,7 +107,7 @@ public theorem toDate_eq_smod (datetime : Spec.Ext.Datetime) :
       simp only [BEq.beq, decide_eq_true_eq] at h_mod_nonzero
       have h_tmod_nonzero : v.toInt.tmod 86400000 ≠ 0 := by
         intro h; exact h_mod_nonzero (Int64.toInt_inj.mp (by
-          rw [hmod, h]; exact (show (0 : Int64).toInt = 0 from by native_decide).symm))
+          rw [hmod, h]; exact (show (0 : Int64).toInt = 0 from by decide).symm))
       congr 1
       have hndvd : ¬((86400000 : Int) ∣ v.toInt) := by
         rw [Int.dvd_iff_tmod_eq_zero]; exact h_tmod_nonzero
