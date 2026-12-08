@@ -105,8 +105,11 @@ module validation.strict {
               then Result.Err(EmptySetForbidden)
               else
                 var tys :- inferStrictSeq(es,effs);
-                // either all elements of the set must match `ty` (no subtyping)
-                var consistentTypes := forall i | 0 <= i < |tys| :: unify(tys[i],ty.ty).Ok?;
+                // all elements of the set must match each other (no subtyping).
+                // Compare against `tys[0]` since `ty.ty` can widen to `AnyEntity`
+                // when the set elements are sets of actions, and we need to accept
+                // this to match the Rust implementation.
+                var consistentTypes := forall i | 0 <= i < |tys| :: unify(tys[i],tys[0]).Ok?;
                 // or all elements must be actions with the same namespace
                 var allActions := isActionSeq(tys,std.None);
                 if consistentTypes || allActions
