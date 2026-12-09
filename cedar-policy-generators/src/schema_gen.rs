@@ -27,6 +27,7 @@ use cedar_policy_core::{
     },
 };
 use indexmap::IndexMap;
+use itertools::Itertools;
 use nonempty::NonEmpty;
 use smol_str::{format_smolstr, SmolStr};
 
@@ -336,7 +337,11 @@ impl<'a> ValidatorSchema<'a> {
         settings: &'a ABACSettings,
         u: &mut Unstructured<'_>,
     ) -> Result<Self> {
-        let entity_types = core_schema.entity_type_names().cloned().collect();
+        let entity_types = core_schema
+            .entity_type_names()
+            .cloned()
+            .sorted()
+            .collect_vec();
         let attributes_by_type = Self::build_attributes(core_schema);
         let attributes = attributes_by_type
             .iter()
@@ -360,7 +365,10 @@ impl<'a> ValidatorSchema<'a> {
         core_schema: &'a CoreSchema,
     ) -> IndexMap<abac::Type, Vec<(ast::EntityType, SmolStr)>> {
         let mut attributes = IndexMap::new();
-        for et in core_schema.entity_types() {
+        for et in core_schema
+            .entity_types()
+            .sorted_by(|a, b| a.name().cmp(b.name()))
+        {
             for (attr, ty) in et.attributes().iter() {
                 let attr_type = abac::Type::from(ty.attr_type.as_ref().clone());
                 attributes
@@ -409,7 +417,8 @@ impl SchemaGen for ValidatorSchema<'_> {
                 Some(t) if &abac::Type::from(t.clone()) == target_type => Some(ty.name()),
                 _ => None,
             })
-            .collect();
+            .sorted()
+            .collect_vec();
         u.choose(&candidates).cloned().cloned().map_err(|e| {
             while_doing(
                 format!("getting entity type with tag schematype {target_type:?}"),
@@ -435,18 +444,27 @@ impl SchemaGen for ValidatorSchema<'_> {
         .clone())
     }
     fn arbitrary_action_uid(&self, u: &mut Unstructured<'_>) -> Result<ast::EntityUID> {
-        Ok(
-            u.choose(&self.core_schema.action_ids().collect::<Vec<_>>())?
-                .name()
-                .clone(),
-        )
+        Ok(u.choose(
+            &self
+                .core_schema
+                .action_ids()
+                .map(|id| id.name().clone())
+                .sorted()
+                .collect_vec(),
+        )?
+        .clone())
     }
     fn arbitrary_principal_type(&self, u: &mut Unstructured<'_>) -> Result<ast::EntityType> {
-        let principals: Vec<_> = self.core_schema.principals().cloned().collect();
+        let principals = self
+            .core_schema
+            .principals()
+            .cloned()
+            .sorted()
+            .collect_vec();
         Ok(u.choose(&principals)?.clone())
     }
     fn arbitrary_resource_type(&self, u: &mut Unstructured<'_>) -> Result<ast::EntityType> {
-        let resources: Vec<_> = self.core_schema.resources().cloned().collect();
+        let resources = self.core_schema.resources().cloned().sorted().collect_vec();
         Ok(u.choose(&resources)?.clone())
     }
     fn get_uid_enum_choices(&self, ty: &ast::EntityType) -> Option<&NonEmpty<Eid>> {
@@ -473,7 +491,8 @@ impl SchemaGen for ValidatorSchema<'_> {
                 .entity_types()
                 .filter(|t| t.has_descendant_entity_type(ety))
                 .map(|t| t.name().clone())
-                .collect();
+                .sorted()
+                .collect_vec();
             Box::new(parent_types.into_iter()) as Box<dyn Iterator<Item = EntityType> + '_>
         })
     }
@@ -537,20 +556,29 @@ impl SchemaGen for ValidatorSchema<'_> {
         hierarchy: &Hierarchy,
         u: &mut Unstructured<'_>,
     ) -> Result<abac::ABACRequest> {
-        let actions: Vec<_> = self
+        let actions = self
             .core_schema
             .action_ids()
             .filter(|id| !id.is_external())
             .map(|id| id.name().clone())
-            .collect();
+            .sorted()
+            .collect_vec();
         let action = u.choose(&actions)?;
         let action_id = self
             .core_schema
             .get_action_id(action)
             .expect("action id should exist");
-        let principals: Vec<_> = action_id.applies_to_principals().cloned().collect();
+        let principals = action_id
+            .applies_to_principals()
+            .cloned()
+            .sorted()
+            .collect_vec();
         let principal_type = u.choose(&principals)?;
-        let resources: Vec<_> = action_id.applies_to_resources().cloned().collect();
+        let resources = action_id
+            .applies_to_resources()
+            .cloned()
+            .sorted()
+            .collect_vec();
         let resource_type = u.choose(&resources)?;
         let context_ty = abac::Type::from(
             action_id
