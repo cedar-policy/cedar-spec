@@ -25,6 +25,9 @@ use cedar_policy_generators::{
 };
 use rand::{rngs::StdRng, RngExt, SeedableRng};
 
+/// Random bytes for the schema and for each request attempt
+const BYTES_PER_GENERATION: usize = 4096;
+
 struct RandomBytes {
     bytes: Vec<u8>,
     rng: StdRng,
@@ -51,16 +54,21 @@ pub fn generate_requests(
     schema: &Fragment<RawName>,
 ) -> Vec<Request> {
     let mut bytes = RandomBytes::new();
-    let u = &mut bytes.unstructured(4096);
     let hierarchy: Hierarchy = entities.clone().into();
     let settings = ABACSettings::type_directed();
     let core_schema =
         CoreSchema::try_from(schema.clone()).expect("should be a valid schema fragment");
-    let schema = ValidatorSchema::new(&core_schema, &settings, u)
-        .expect("should be able to build a generator schema");
+    let schema = ValidatorSchema::new(
+        &core_schema,
+        &settings,
+        &mut bytes.unstructured(BYTES_PER_GENERATION),
+    )
+    .expect("should be able to build a generator schema");
 
     let mut requests: Vec<ast::Request> = Vec::with_capacity(500);
     requests.resize_with(500, || loop {
+        // Fresh bytes per request so we don't run out and get the default request
+        let u = &mut bytes.unstructured(BYTES_PER_GENERATION);
         let request: ast::Request = match schema.arbitrary_request(&hierarchy, u) {
             Ok(r) => r.into(),
             Err(_) => continue,
