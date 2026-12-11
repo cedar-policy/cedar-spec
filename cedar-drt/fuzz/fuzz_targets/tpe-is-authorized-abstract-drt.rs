@@ -5,7 +5,8 @@ use std::sync::LazyLock;
 use cedar_drt_inner::tpe::test_tpe_is_authorized_equiv;
 use cedar_lean_ffi::CedarLeanFfi;
 use cedar_policy::{
-    PartialEntities, PartialEntityUid, PartialRequest, Policy, PolicyId, PolicySet, Schema,
+    PartialContext, PartialEntities, PartialEntityUid, PartialRequest, Policy, PolicyId, PolicySet,
+    Schema,
 };
 use libfuzzer_sys::{
     arbitrary::{self, Arbitrary},
@@ -128,7 +129,7 @@ static REQUEST: LazyLock<PartialRequest> = LazyLock::new(|| {
         PartialEntityUid::from_concrete("E::\"0\"".parse().unwrap()),
         "Action::\"A\"".parse().expect("should be valid"),
         PartialEntityUid::from_concrete("E::\"1\"".parse().unwrap()),
-        None,
+        PartialContext::unknown(),
         &SCHEMA,
     )
     .unwrap()

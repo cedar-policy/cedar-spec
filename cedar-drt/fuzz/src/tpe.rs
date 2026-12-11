@@ -23,9 +23,9 @@ use cedar_lean_ffi::{
 };
 use cedar_policy::pst::{Clause, Expr, UnaryOp};
 use cedar_policy::{
-    Context, Entities, Entity, EntityId, EntityUid, PartialEntities, PartialEntity,
-    PartialEntityUid, PartialRequest, PolicyId, PolicySet, Request, RestrictedExpression, Schema,
-    Validator,
+    Entities, Entity, EntityId, EntityUid, PartialAttribute, PartialContext, PartialEntities,
+    PartialEntity, PartialEntityUid, PartialRecord, PartialRequest, PolicyId, PolicySet, Request,
+    RestrictedExpression, Schema, Validator,
 };
 use cedar_policy_core::ast::{self, Value};
 use cedar_policy_core::extensions::Extensions;
@@ -121,6 +121,15 @@ fn to_restricted_exprs<'a>(
         .collect()
 }
 
+/// A partial record stating each of `exprs` as a known value
+fn known_record(exprs: BTreeMap<SmolStr, RestrictedExpression>) -> PartialRecord {
+    PartialRecord::new(
+        exprs
+            .into_iter()
+            .map(|(k, v)| (k, PartialAttribute::from(v))),
+    )
+}
+
 /// Builds a partial entity whose uid and ancestors come from `entity` and whose attributes
 /// and tags come from `attrs_from`, which must have the same entity type as `entity`.
 fn entity_to_partial_entity(
@@ -133,10 +142,11 @@ fn entity_to_partial_entity(
     let is_action = entity.uid().type_name().as_ref().is_action();
     PartialEntity::new(
         entity.as_ref().uid().clone().into(),
+        // Unknown attributes are an empty open record.
         if !is_action && u.ratio(1, 4)? {
-            None
+            known_record(BTreeMap::new())
         } else {
-            Some(to_restricted_exprs(attrs_from.as_ref().attrs()))
+            known_record(to_restricted_exprs(attrs_from.as_ref().attrs()))
         },
         // We can only mark ancestors of leaf nodes to unknown
         if !is_action && leafs.contains(&entity.uid()) && u.ratio(1, 4)? {
@@ -146,10 +156,11 @@ fn entity_to_partial_entity(
                 entity.as_ref().ancestors().cloned().map(Into::into),
             ))
         },
+        // Unknown tags are an empty open record.
         if !is_action && u.ratio(1, 4)? {
-            None
+            known_record(BTreeMap::new())
         } else {
-            Some(to_restricted_exprs(attrs_from.as_ref().tags()))
+            known_record(to_restricted_exprs(attrs_from.as_ref().tags()))
         },
         schema,
     )
@@ -306,7 +317,7 @@ pub fn make_partial_request(
         maybe_eid(&req.principal, u)?,
         req.action.clone().into(),
         maybe_eid(&req.resource, u)?,
-        None,
+        PartialContext::unknown(),
         schema,
     )
     .map_err(|_| arbitrary::Error::IncorrectFormat)
@@ -606,9 +617,9 @@ pub fn test_partial_entity_validation_equiv(
     let rust_err = entities.iter().find_map(|e| {
         PartialEntity::new(
             e.uid.clone(),
-            e.attrs.clone(),
+            known_record(e.attrs.clone().unwrap_or_default()),
             e.ancestors.clone(),
-            e.tags.clone(),
+            known_record(e.tags.clone().unwrap_or_default()),
             schema,
         )
         .err()
@@ -656,10 +667,12 @@ pub fn test_partial_request_validation_equiv(
     lean_schema: LeanSchema,
     request: &UncheckedPartialRequest,
 ) {
-    let context = request.context.clone().map(|c| {
-        Context::from_pairs(c.into_iter().map(|(k, v)| (k.to_string(), v)))
-            .expect("context built from a concrete context should be valid")
-    });
+    // Lean receives each stated field as a known value and treats the rest as unknown.
+    let context = match request.context.clone() {
+        Some(fields) => PartialContext::from_partial_record(known_record(fields))
+            .expect("context built from a concrete context should evaluate"),
+        None => PartialContext::unknown(),
+    };
     let rust_res = PartialRequest::new(
         request.principal.clone(),
         request.action.clone(),
