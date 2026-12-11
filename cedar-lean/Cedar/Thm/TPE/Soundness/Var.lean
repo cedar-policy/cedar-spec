@@ -98,12 +98,8 @@ theorem partial_evaluate_is_sound_var
     rcases h₄ with ⟨⟨_, ⟨h₄, _⟩⟩, _⟩
     rw [h₄]
   case _ =>
-    split
-    case _ heq =>
-      simp only [RequestAndEntitiesRefine, RequestRefines, heq, PartialIsValid.some_inv] at h₄
-      exact (stateToResidual_sound h₂
-        (by simpa only [Residual.evaluate, Except.toOption] using h₄.1.2.2.2.1) hwt rfl).symm
-    case _ =>
-      simp only [Residual.evaluate]
+    simp only [RequestAndEntitiesRefine, RequestRefines] at h₄
+    exact (stateToResidual_sound h₂
+      (by simpa only [Residual.evaluate, Except.toOption] using h₄.1.2.2.2.1) hwt rfl).symm
 
 end Cedar.Thm

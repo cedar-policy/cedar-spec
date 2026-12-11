@@ -24,14 +24,14 @@ theorem batched_evaluate_eq_evaluate
   {req : Request}
   {es : Entities}
   {env : TypeEnv} :
-  req.context.WellFormed →
+  RecordsWF req.context →
   EntityLoader.WellBehaved env.ets es loader →
   TypedExpr.WellTyped env x →
   InstanceOfWellFormedEnvironment req es env →
   (Residual.evaluate (batchedEvaluate env x req loader iters) req es).toOption = (evaluate x.toExpr req es).toOption := by
   simp only [batchedEvaluate]
   intro hctxwf h₁ h₂ h₃
-  have h₄ := (direct_request_and_entities_refine env.ets req es env.reqty.context hctxwf)
+  have h₄ := (direct_request_and_entities_refine req es env.reqty.context hctxwf)
 
   have h₅ : Residual.WellTyped env (TypedExpr.toResidual x) := by {
     apply conversion_preserves_typedness
@@ -58,7 +58,7 @@ policies, so any property of it transfers to the batched path without a second i
 theorem batched_authorize_ok_equiv
   {schema : Schema} {policies : List Policy} {req : Request}
   {es : Entities} {response : TPE.Response} :
-  req.context.WellFormed →
+  RecordsWF req.context →
   EntityLoader.WellBehaved schema.ets es loader →
   schema.validateWellFormed = .ok () →
   validateEntities schema es = .ok () →
@@ -104,7 +104,8 @@ theorem batched_authorize_ok_equiv
           (actionEntities schema.acts) :=
         ⟨as_partial_request_refines hctxwf, h_acts ▸ actionEntities_refines h_wf.1 h_wf.2.2⟩
       obtain ⟨rps, heq, hequiv⟩ := batched_authorize_loop_equiv es hctxwf h_loader'
-        (evaluatePolicies_equiv_and_well_typed (.cons h_first h_rest) h_env₀ h_wf h_ref)
+        (evaluatePolicies_equiv_and_well_typed (.cons h_first h_rest) h_env₀ h_wf
+          (h_acts ▸ action_entities_records_wf h_wf.1 h_wf.2.2 hctxwf) h_ref)
         h_ref h_wf
       exact ⟨rps, heq, equiv_well_typed_implies_equiv hequiv⟩
 
@@ -116,7 +117,7 @@ agrees with the concrete authorizer.
 theorem batched_authorize_decision_eq_authorize
   {schema : Schema} {policies : List Policy} {req : Request}
   {es : Entities} {response : TPE.Response} {d : Decision} :
-  req.context.WellFormed →
+  RecordsWF req.context →
   EntityLoader.WellBehaved schema.ets es loader →
   schema.validateWellFormed = .ok () →
   validateEntities schema es = .ok () →

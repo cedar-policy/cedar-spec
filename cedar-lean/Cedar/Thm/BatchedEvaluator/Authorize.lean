@@ -32,7 +32,7 @@ theorem evaluatePolicy_ok_implies_env_some {schema : Schema} {p : Policy}
 theorem evaluatePolicy_ok_implies_requestMatchesEnvironment
   {schema : Schema} {p : Policy} {req : Request} {r : Residual} {pes : PartialEntities}
   {env : TypeEnv} :
-  req.context.WellFormed →
+  RecordsWF req.context →
   evaluatePolicy schema p (req.asPartialRequest env.reqty.context) pes = .ok r →
   schema.environment? req.principal.ty req.resource.ty req.action = .some env →
   requestMatchesEnvironment env req
@@ -57,7 +57,7 @@ environment determined by the schema and request.
 theorem evaluatePolicy_ok_implies_well_formed_env
   {schema : Schema} {p : Policy} {req : Request} {es : Entities} {r : Residual} {env : TypeEnv}
   {pes : PartialEntities} :
-  req.context.WellFormed →
+  RecordsWF req.context →
   evaluatePolicy schema p (req.asPartialRequest env.reqty.context) pes = .ok r →
   schema.environment? req.principal.ty req.resource.ty req.action = .some env →
   schema.validateWellFormed = .ok () →
@@ -111,7 +111,7 @@ theorem residuals_equiv_preserved
 theorem batched_authorize_loop_equiv
   {policies : List Policy} {residuals : List ResidualPolicy} {req : Request}
   (es : Entities) {current_store : PartialEntities} {env : TypeEnv} :
-  req.context.WellFormed →
+  RecordsWF req.context →
   EntityLoader.WellBehaved env.ets es loader →
   ResidualPoliciesEquivAndWellTyped env policies residuals req es →
   RequestAndEntitiesRefine req es (req.asPartialRequest env.reqty.context) current_store →
@@ -144,7 +144,7 @@ theorem batched_authorize_loop_equiv
 theorem batched_authorize_loop_decision_agrees
   {policies : List Policy} {residuals : List ResidualPolicy} {req : Request}
   (es : Entities) {current_store : PartialEntities} {env : TypeEnv} {d : Decision} :
-  req.context.WellFormed →
+  RecordsWF req.context →
   EntityLoader.WellBehaved env.ets es loader →
   ResidualPoliciesEquivAndWellTyped env policies residuals req es →
   RequestAndEntitiesRefine req es (req.asPartialRequest env.reqty.context) current_store →
@@ -164,10 +164,12 @@ theorem evaluatePolicies_equiv_and_well_typed
   List.Forall₂ (λ p rp => ResidualPolicy.mk p.id p.effect <$> evaluatePolicy schema p preq pes = .ok rp) policies rps →
   schema.environment? preq.principal.ty preq.resource.ty preq.action = .some env →
   InstanceOfWellFormedEnvironment req es env →
+  ConcreteRecordsWF req es pes →
   RequestAndEntitiesRefine req es preq pes →
   ResidualPoliciesEquivAndWellTyped env policies rps req es
 := by
-  intro h_mapM h_schema_env h_wf h_ref
+  intro h_mapM h_schema_env h_wf h_rwf h_ref
+  replace h_ref := close_refines h_wf h_rwf h_ref
   unfold ResidualPoliciesEquivAndWellTyped
   apply List.Forall₂.imp _ h_mapM
   intro p rp h

@@ -318,6 +318,9 @@ message AttrState {
     // Field names, positionally paired with `fields`, for `PARTIAL_RECORD`
     repeated string field_names = 3;
     repeated AttrState fields = 4;
+    // For `PARTIAL_RECORD`: whether an attribute `field_names` does not list is absent (closed)
+    // rather than unknown (open)
+    bool closed = 5;
 
     enum Kind {
         VALUE = 0;
@@ -332,18 +335,22 @@ message PartialRequest {
     PartialEntityUID principal = 1;
     cedar_policy_core.EntityUid action = 2;
     PartialEntityUID resource = 3;
+    // A context about which nothing is known is an empty open record.
     map<string, AttrState> context = 4;
-    bool has_context = 5;
+    // Whether `context` is a closed record (see `AttrState.closed`)
+    bool context_closed = 5;
 }
 
 message PartialEntity {
     cedar_policy_core.EntityUid uid = 1;
+    // Attributes or tags about which nothing is known are an empty open record.
     map<string, AttrState> attrs = 2;
     repeated cedar_policy_core.EntityUid ancestors = 3;
     map<string, AttrState> tags = 4;
-    bool has_attrs = 5;
+    // Whether `attrs` and `tags` are closed records (see `AttrState.closed`)
+    bool attrs_closed = 5;
     bool has_ancestors = 6;
-    bool has_tags = 7;
+    bool tags_closed = 7;
 }
 
 message PartialEntities {

@@ -88,8 +88,5 @@ theorem partial_eval_well_typed_var {env : TypeEnv} {v : Var} {ty : CedarType} {
     simp only
     unfold RequestRefines at h_rref
     rcases h_rref with ⟨h_pv, ⟨h_av, h_rv, ⟨ h_cv, _, _ ⟩⟩⟩
-    cases h : preq.context
-    . exact h_wt
-    . simp only [h, PartialIsValid.some_inv] at h_cv
-      exact stateToResidual_well_typed h_wf
-        (by simpa only [Residual.evaluate, Except.toOption] using h_cv) h_wt rfl
+    exact stateToResidual_well_typed h_wf
+      (by simpa only [Residual.evaluate, Except.toOption] using h_cv) h_wt rfl

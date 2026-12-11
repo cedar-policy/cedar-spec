@@ -62,7 +62,7 @@ def batchedEvaluateLoop
 
 def actionEntities (acts : ActionSchema) : PartialEntities :=
   Map.make (acts.toList.map λ (uid, entry) =>
-    (uid, ⟨.some Map.empty, .some entry.ancestors, .some Map.empty⟩))
+    (uid, ⟨⟨Map.empty, true⟩, .some entry.ancestors, ⟨Map.empty, true⟩⟩))
 
 /--
 Evaluate a single cedar expression using an EntityLoader

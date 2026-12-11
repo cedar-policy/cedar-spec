@@ -132,7 +132,7 @@ theorem tpe_inₑ_agrees
     simp [Spec.inₑ]
   case isFalse hneq =>
     simp only [beq_eq_false_iff_ne.mpr hneq, Bool.false_or, Spec.inₑ,
-      Option.map_eq_some_iff, PartialEntities.ancestors, PartialEntities.get,
+      Option.map_eq_some_iff, PartialEntities.ancestors,
       Option.bind_eq_some_iff, Entities.ancestorsOrEmpty] at hdec ⊢
     obtain ⟨anc, ⟨e₂, hfind, hanc⟩, hcontains⟩ := hdec
     obtain ⟨e₁, hfind_es, _, hpv, _⟩ := href uid₁ e₂ hfind

@@ -26,7 +26,7 @@ theorem batched_evaluate_loop_eq_evaluate
   (es : Entities)
   {current_store : PartialEntities}
   {env : TypeEnv} :
-  req.context.WellFormed →
+  RecordsWF req.context →
   EntityLoader.WellBehaved env.ets es loader →
   Residual.WellTyped env x →
   RequestAndEntitiesRefine req es (req.asPartialRequest env.reqty.context) current_store →
