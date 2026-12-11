@@ -272,10 +272,7 @@ theorem partial_eval_preserves_typeof :
       cases h: preq.principal.asEntityUID <;> simp
     | resource | action =>
       cases h: preq.resource.asEntityUID <;> simp
-    | context =>
-      cases h: preq.context
-      · simp
-      · exact λ _ => typeof_stateToResidual rfl
+    | context => exact λ _ => typeof_stateToResidual rfl
   | error ty =>
     simp [TPE.evaluate, Residual.typeOf]
   | and a b ty =>

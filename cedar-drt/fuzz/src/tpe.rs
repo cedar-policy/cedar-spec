@@ -146,9 +146,7 @@ fn entity_to_partial_entity(
         if !is_action && u.ratio(1, 4)? {
             known_record(BTreeMap::new())
         } else {
-            Some(known_record(to_restricted_exprs(
-                attrs_from.as_ref().attrs(),
-            )))
+            known_record(to_restricted_exprs(attrs_from.as_ref().attrs()))
         },
         // We can only mark ancestors of leaf nodes to unknown
         if !is_action && leafs.contains(&entity.uid()) && u.ratio(1, 4)? {
@@ -162,9 +160,7 @@ fn entity_to_partial_entity(
         if !is_action && u.ratio(1, 4)? {
             known_record(BTreeMap::new())
         } else {
-            Some(known_record(to_restricted_exprs(
-                attrs_from.as_ref().tags(),
-            )))
+            known_record(to_restricted_exprs(attrs_from.as_ref().tags()))
         },
         schema,
     )
@@ -621,9 +617,9 @@ pub fn test_partial_entity_validation_equiv(
     let rust_err = entities.iter().find_map(|e| {
         PartialEntity::new(
             e.uid.clone(),
-            e.attrs.clone().map(known_record),
+            known_record(e.attrs.clone().unwrap_or_default()),
             e.ancestors.clone(),
-            e.tags.clone().map(known_record),
+            known_record(e.tags.clone().unwrap_or_default()),
             schema,
         )
         .err()

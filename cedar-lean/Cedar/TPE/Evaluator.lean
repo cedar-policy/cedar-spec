@@ -46,7 +46,8 @@ def someOrSelf : Option Value → CedarType → Residual → Residual
 /--
 What we know about `uid`'s tag `tag`.
 
-Actions never have tags. Other tags are never inferred to be absent.
+Actions never have tags. Otherwise a tag the entity's tags do not list is absent if they are closed
+(as for a concrete entity) and unknown if not.
 -/
 def entityTag (env : TypeEnv) (es : PartialEntities) (uid : EntityUID) (tag : Tag) : AttrState :=
   if env.acts.contains uid then .absent else
@@ -55,16 +56,16 @@ def entityTag (env : TypeEnv) (es : PartialEntities) (uid : EntityUID) (tag : Ta
   | .none      => .unknown
 
 /--
-What we know about an entity's attribute, given the partial entity data and attribute types.
+What we know about an entity's attribute, given the partial entity data.
 -/
 def entityAttr (env : TypeEnv) (es : PartialEntities) (uid : EntityUID) (a : Attr) : AttrState :=
   -- Actions never have attributes.
   if env.acts.contains uid then .absent else
-  -- An entity in the store exists, so the schema determines its unstated attributes. A missing
-  -- entity might not exist, so nothing is known.
-  match es.find? uid, env.ets.attrs? uid.ty with
-  | .some ped, .some rty => (ped.attrs.getD Map.empty).resolveAttr a rty
-  | _, _                 => .unknown
+  -- The attributes of an entity in the store were closed against the schema, so they list what
+  -- the schema determines. A missing entity might not exist, so nothing is known.
+  match es.find? uid with
+  | .some ped => ped.attrs.attr a
+  | .none     => .unknown
 
 mutual
 
@@ -75,10 +76,7 @@ def residualState (env : TypeEnv) (req : PartialRequest) (es : PartialEntities) 
   Residual → AttrState
   | .val v _ => .value v
   | .var .context _ =>
-    match req.context with
-    | .some r => .partialRecord r
-    -- The context always exists, even when its value is unknown.
-    | .none   => .present
+    .partialRecord req.context
   | .getAttr r a _ => attrStateAt env req es r a
   | .binaryApp .getTag r₁ r₂ _ =>
     match residualState env req es r₁, residualState env req es r₂ with
@@ -97,7 +95,7 @@ def attrStateAt (env : TypeEnv) (req : PartialRequest) (es : PartialEntities)
     | .some v => .value v
     | .none   => .absent
   | .value (.prim (.entityUID uid)), _ => entityAttr env es uid a
-  | .partialRecord pr, .record rty => PartialRecord.resolveAttr pr a rty
+  | .partialRecord pr, _ => pr.attr a
   -- A record known to exist has its declared attributes.
   | .present, .record rty => AttrState.ofDeclared (rty.find? a)
   | _, _ => .unknown
@@ -123,10 +121,7 @@ def varₚ (req : PartialRequest) (var : Var) (ty : CedarType) : Residual :=
   | .principal => varₒ req.principal.asEntityUID
   | .resource  => varₒ req.resource.asEntityUID
   | .action    => varₒ req.action
-  | .context   =>
-    match req.context with
-    | .some r => stateToResidual (.partialRecord r) ty (.var var ty)
-    | .none   => .var var ty
+  | .context   => stateToResidual (.partialRecord req.context) ty (.var var ty)
 where
   varₒ := (someOrSelf · ty (.var var ty))
 
@@ -402,7 +397,7 @@ def evaluatePolicy (schema : Schema)
           checkEntities schema p.toExpr|>.mapError .invalidPolicy
           let expr := substituteAction env.reqty.action p.toExpr
           let (te, _) ← (typeOf expr ∅ env).mapError Error.invalidPolicy
-          .ok (evaluate env te.liftBoolTypes.toResidual req es)
+          .ok (evaluate env te.liftBoolTypes.toResidual (req.close env) (es.close env.ets))
       else .error .invalidRequestOrEntities
     | .error _ => .error .invalidEnvironment
 

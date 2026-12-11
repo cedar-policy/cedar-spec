@@ -26,6 +26,9 @@ open Cedar.Spec
 open Cedar.TPE
 open Cedar.Validation
 
+/-- An open partial record listing `l`. -/
+def pr (l : List (Attr × AttrState)) : PartialRecord := ⟨Cedar.Data.Map.make l, false⟩
+
 def ActionType : EntityType := ⟨"Action", []⟩
 
 def testResult (p : Policy) (schema : Schema) (req : PartialRequest) (es : PartialEntities) (r : Residual) : TestCase IO :=
@@ -208,14 +211,14 @@ def req : PartialRequest :=
      ⟨UserType, "Alice"⟩,
      ⟨ActionType, "View"⟩,
      ⟨DocumentType, default⟩,
-     .some $ Map.make [("hasMFA", .value true)]
+     pr [("hasMFA", .value true)]
   ⟩
 
 def es : PartialEntities :=
   Map.make [
-     (⟨ActionType, "View"⟩, ⟨.some default, .some default, .some default⟩),
-     (⟨ActionType, "Delete"⟩, ⟨.some default, .some default, .some default⟩),
-     (⟨UserType, "Alice"⟩, ⟨.some default, .some default, default⟩)
+     (⟨ActionType, "View"⟩, ⟨default, .some default, default⟩),
+     (⟨ActionType, "Delete"⟩, ⟨default, .some default, default⟩),
+     (⟨UserType, "Alice"⟩, ⟨default, .some default, default⟩)
   ]
 
 def tests :=
@@ -349,13 +352,13 @@ def req : PartialRequest :=
      ⟨UserType, "Alice"⟩,
      ⟨ActionType, "PickUp"⟩,
      ⟨PackageType, default⟩,
-     .some $ default
+     default
   ⟩
 
 def es : PartialEntities :=
   Map.make [
-     (⟨ActionType, "PickUp"⟩, ⟨.some default, .some default, .some default⟩),
-     (⟨UserType, "Alice"⟩, ⟨.some $ Map.make [("address", .value (.record $ Map.make [("street", "Sesame Street")]))], .some default, default⟩)
+     (⟨ActionType, "PickUp"⟩, ⟨default, .some default, default⟩),
+     (⟨UserType, "Alice"⟩, ⟨pr [("address", .value (.record $ Map.make [("street", "Sesame Street")]))], .some default, default⟩)
   ]
 
 def tests :=
@@ -419,7 +422,7 @@ def schema : Schema :=
 
 def es : PartialEntities :=
   Map.make [
-     (⟨ActionType, "a"⟩, ⟨.some default, .some default, .some default⟩),
+     (⟨ActionType, "a"⟩, ⟨default, .some default, default⟩),
   ]
 
 def req : PartialRequest :=
@@ -682,20 +685,20 @@ Entities:
 -/
 def es : PartialEntities :=
   Map.make [
-    (⟨ActionType, "Do"⟩, ⟨.some default, .some default, .some default⟩),
-    (⟨UserType, "alice"⟩, ⟨.some (Map.make [
+    (⟨ActionType, "Do"⟩, ⟨default, .some default, default⟩),
+    (⟨UserType, "alice"⟩, ⟨(pr [
       ("profile", .value (.record (Map.make [("address", .record (Map.make [("city", .prim (.string "Seattle"))]))]))),
       ("manager", .value (.prim (.entityUID ⟨RootType, "r1"⟩)))
     ]), .some default, default⟩),
-    (⟨RootType, "r1"⟩, ⟨.some (Map.make [
+    (⟨RootType, "r1"⟩, ⟨(pr [
       ("child", .value (.prim (.entityUID ⟨MiddleType, "m1"⟩))),
       ("data", .value (.record (Map.make [("inner", .prim (.entityUID ⟨MiddleType, "m2"⟩))])))
     ]), .some default, default⟩),
-    (⟨MiddleType, "m1"⟩, ⟨.some (Map.make [
+    (⟨MiddleType, "m1"⟩, ⟨(pr [
       ("info", .value (.record (Map.make [("tag", .prim (.string "hello"))]))),
       ("next", .value (.prim (.entityUID ⟨LeafType, "l1"⟩)))
     ]), .some default, default⟩),
-    (⟨LeafType, "l1"⟩, ⟨.some (Map.make [
+    (⟨LeafType, "l1"⟩, ⟨(pr [
       ("value", .value (.prim (.string "world")))
     ]), .some default, default⟩)
   ]
@@ -705,7 +708,7 @@ def req : PartialRequest :=
     ⟨UserType, "alice"⟩,
     ⟨ActionType, "Do"⟩,
     ⟨DocumentType, default⟩,
-    .some $ Map.make [
+    pr [
       ("ref", .value (.prim (.entityUID ⟨RootType, "r1"⟩))),
       ("nested", .value (.record (Map.make [("deep", .record (Map.make [("leaf", .prim (.string "yes"))]))]))),
       ("wrap", .value (.record (Map.make [("box", .record (Map.make [("target", .prim (.entityUID ⟨MiddleType, "m1"⟩))]))])))
@@ -883,7 +886,7 @@ def schema : Schema :=
   ]⟩
 
 def es : PartialEntities :=
-  Map.make [(⟨ActionType, "a"⟩, ⟨.some default, .some default, .some default⟩)]
+  Map.make [(⟨ActionType, "a"⟩, ⟨default, .some default, default⟩)]
 
 def req : PartialRequest :=
   ⟨⟨A0, default⟩, ⟨ActionType, "a"⟩, ⟨A1, default⟩, default⟩
@@ -950,39 +953,56 @@ def req : PartialRequest :=
 /-- `req` unstated, `opt` absent, `rec` partly known, tag `t` present. -/
 def es : PartialEntities :=
   Map.make [
-    (⟨ActionType, "a"⟩, ⟨.some default, .some default, .some default⟩),
+    (⟨ActionType, "a"⟩, ⟨default, .some default, default⟩),
     (⟨E, "p"⟩, ⟨
-      .some (Map.make [
+      (pr [
         ("opt", .absent),
-        ("rec", .partialRecord (Map.make [("inner", .present)]))
+        ("rec", .partialRecord (pr [("inner", .present)]))
       ]),
       .some default,
-      .some (Map.make [("t", .present)])⟩)
+      (pr [("t", .present)])⟩)
   ]
 
 /-- `rec` is a partial record whose attributes are all known. -/
 def esDetermined : PartialEntities :=
   Map.make [
-    (⟨ActionType, "a"⟩, ⟨.some default, .some default, .some default⟩),
+    (⟨ActionType, "a"⟩, ⟨default, .some default, default⟩),
     (⟨E, "p"⟩, ⟨
-      .some (Map.make [
+      (pr [
         ("opt", .absent),
-        ("rec", .partialRecord (Map.make [("inner", .value (.prim (.string "v")))]))
+        ("rec", .partialRecord (pr [("inner", .value (.prim (.string "v")))]))
       ]),
       .some default,
-      .some default⟩)
+      default⟩)
+  ]
+
+/-- `E::"p"` converted from a concrete entity: attributes and tags are closed. -/
+def esConcrete : PartialEntities :=
+  Map.make [
+    (⟨ActionType, "a"⟩, ⟨default, .some default, default⟩),
+    (⟨E, "p"⟩, ⟨
+      ⟨Map.make [("req", .value "x"), ("rec", .value (.record (Map.make [("inner", "v")])))], true⟩,
+      .some default,
+      ⟨Map.make [("t", .value "y")], true⟩⟩)
+  ]
+
+/-- `unknown` stated for a required and an optional attribute. -/
+def esStatedUnknown : PartialEntities :=
+  Map.make [
+    (⟨ActionType, "a"⟩, ⟨default, .some default, default⟩),
+    (⟨E, "p"⟩, ⟨(pr [("req", .unknown), ("opt", .unknown)]), .some default, default⟩)
   ]
 
 /-- `E::"p"` with unknown attributes. -/
 def esUnknownAttrs : PartialEntities :=
   Map.make [
-    (⟨ActionType, "a"⟩, ⟨.some default, .some default, .some default⟩),
-    (⟨E, "p"⟩, ⟨.none, .some default, .some default⟩)
+    (⟨ActionType, "a"⟩, ⟨default, .some default, default⟩),
+    (⟨E, "p"⟩, ⟨default, .some default, default⟩)
   ]
 
 /-- The action entity isn't loaded. -/
 def esNoAction : PartialEntities :=
-  Map.make [(⟨E, "p"⟩, ⟨.none, .some default, .some default⟩)]
+  Map.make [(⟨E, "p"⟩, ⟨default, .some default, default⟩)]
 
 def mkPolicy (x : Expr) : Policy :=
   ⟨"0", .permit, .principalScope .any, .actionScope .any, .resourceScope .any, [⟨.when, x⟩]⟩
@@ -1011,6 +1031,25 @@ def tests :=
         (.record [("inner", .lit (.string "v"))])))
       schema req esDetermined
       (boolLit true),
+    -- an unknown context whose type has no attributes is fully known
+    testResult (mkPolicy (.binaryApp .eq (.var .context) (.record []))) schema req es
+      (boolLit true),
+    -- a concrete entity's tags are closed, so a tag it lacks is absent
+    testResult (mkPolicy (.binaryApp .hasTag (.var .principal) (.lit (.string "u")))) schema req
+      esConcrete (boolLit false),
+    -- a concrete entity's attributes are closed, so an unlisted declared one is absent
+    testResult (mkPolicy (.hasAttr (.var .principal) "opt")) schema req esConcrete (boolLit false),
+    -- `unknown` stated for a required attribute becomes present when closed, since the entity
+    -- exists; for an optional one it stays unknown
+    testResult (mkPolicy (.hasAttr (.var .principal) "req")) schema req esStatedUnknown
+      (boolLit true),
+    testResult (mkPolicy (.hasAttr (.var .principal) "opt")) schema req esStatedUnknown
+      (.hasAttr principalE "opt" (.bool .anyBool)),
+    -- a closed record must list every required attribute
+    test "closed record omits a required attribute" ⟨λ _ => checkEq
+      (entitiesIsValid schema (Map.make [(⟨E, "p"⟩, ⟨⟨Map.make [("req", .value "x")], true⟩,
+        .none, default⟩)]))
+      false⟩,
     -- an entity in the store with unknown attributes still has its required ones
     testResult (mkPolicy (.hasAttr (.var .principal) "req")) schema req esUnknownAttrs
       (boolLit true),
@@ -1020,7 +1059,7 @@ def tests :=
     testResult (mkPolicy (.binaryApp .hasTag (.var .action) (.lit (.string "t")))) schema req es
       (boolLit false),
     test "undeclared entity type" ⟨λ _ => checkEq
-      (entitiesIsValid schema (Map.make [(⟨⟨"Bogus", []⟩, "x"⟩, ⟨.none, .none, .none⟩)]))
+      (entitiesIsValid schema (Map.make [(⟨⟨"Bogus", []⟩, "x"⟩, ⟨default, .none, default⟩)]))
       false⟩,
   ]
 
@@ -1049,26 +1088,49 @@ def schema : Schema :=
   ]⟩
 
 def es : PartialEntities :=
-  Map.make [(⟨ActionType, "a"⟩, ⟨.some default, .some default, .some default⟩)]
+  Map.make [(⟨ActionType, "a"⟩, ⟨default, .some default, default⟩)]
 
 /-- The context knows only `rec.inner`. -/
 def req : PartialRequest :=
   ⟨⟨E, .some "p"⟩, ⟨ActionType, "a"⟩, ⟨E, default⟩,
-   .some (Map.make [
-     ("rec", .partialRecord (Map.make [("inner", .value (.prim (.string "v")))]))
+   (pr [
+     ("rec", .partialRecord (pr [("inner", .value (.prim (.string "v")))]))
    ])⟩
 
 def reqUnknownCtx : PartialRequest :=
-  ⟨⟨E, .some "p"⟩, ⟨ActionType, "a"⟩, ⟨E, default⟩, .none⟩
+  ⟨⟨E, .some "p"⟩, ⟨ActionType, "a"⟩, ⟨E, default⟩, default⟩
 
 def mkPolicy (x : Expr) : Policy :=
   ⟨"0", .permit, .principalScope .any, .actionScope .any, .resourceScope .any, [⟨.when, x⟩]⟩
 
 def boolLit (b : Bool) : Residual := .val (.prim (.bool b)) (.bool .anyBool)
 
+/-- The state of `a` in the record state `s`, written out for comparison. -/
+def stateOf (s : AttrState) (a : Attr) : String :=
+  match s with
+  | .partialRecord r => s!"{repr (r.attr a)}"
+  | _ => "not a partial record"
+
+/-- The state of attribute `a` of `rec` after closing a context listing `rec` as `s`. -/
+def closedRecAttr (s : AttrState) (a : Attr) : String :=
+  stateOf ((pr [("rec", s)]).close CtxType |>.attr "rec") a
+
 def tests :=
   suite "TPE resolution through a partly-known context"
   [
+    -- closing turns a concrete nested record that omits a declared attribute into a closed
+    -- partial record listing the omission as absent
+    test "close lists omitted attrs of a concrete nested record" ⟨λ _ => checkEq
+      (closedRecAttr (.value (.record (Map.make [("inner", "v")]))) "opt")
+      s!"{repr AttrState.absent}"⟩,
+    test "close keeps a concrete nested record that omits nothing" ⟨λ _ => checkEq
+      (closedRecAttr (.value (.record (Map.make [("inner", "v"), ("opt", "w")]))) "opt")
+      "not a partial record"⟩,
+    test "ofConcrete lists omitted attrs of a nested record" ⟨λ _ => checkEq
+      (stateOf ((PartialRecord.ofConcrete
+        (Map.make [("rec", .record (Map.make [("inner", "v")])), ("flag", true)]) CtxType).attr "rec")
+        "opt")
+      s!"{repr AttrState.absent}"⟩,
     testResult (mkPolicy (.binaryApp .eq
         (.getAttr (.getAttr (.var .context) "rec") "inner") (.lit (.string "v"))))
       schema req es

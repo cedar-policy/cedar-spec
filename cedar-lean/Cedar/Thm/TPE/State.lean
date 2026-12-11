@@ -38,17 +38,17 @@ variable {env : TypeEnv} {req : Request} {es : Entities} {preq : PartialRequest}
 /-! ### Folding a partial record back into a value -/
 
 /-- The record `asValues?` builds has a value exactly where `r` determines one. -/
-private theorem find?_as_values (hrwf : r.WellFormed) (hval : r.asValues? rty = .some m') :
-  m'.WellFormed ∧ ∀ k, m'.find? k = (r.find? k).bind (·.asValueAt? (rty.find? k))
+private theorem find?_as_values (hrwf : r.attrs.WellFormed) (hval : r.asValues? rty = .some m') :
+  m'.WellFormed ∧ ∀ k, m'.find? k = (r.attrs.find? k).bind (·.asValueAt? (rty.find? k))
 := by
   simp only [PartialRecord.asValues?] at hval
   split at hval <;> simp only [Option.some.injEq, reduceCtorEq] at hval
   subst hval
   refine ⟨Map.make_wf _, λ k => ?_⟩
   rw [Map.make_find?_eq_list_find?]
-  generalize hL : r.toList.attach₂.filterMap _ = L
+  generalize hL : r.attrs.toList.attach₂.filterMap _ = L
   -- an entry of `L` comes from the (unique) entry of `r` with that key
-  have hiff : ∀ k v, (k, v) ∈ L ↔ (r.find? k).bind (·.asValueAt? (rty.find? k)) = .some v := by
+  have hiff : ∀ k v, (k, v) ∈ L ↔ (r.attrs.find? k).bind (·.asValueAt? (rty.find? k)) = .some v := by
     intro k v
     subst hL
     simp only [List.mem_filterMap, Option.bind_eq_some_iff, Option.map_eq_some_iff,
@@ -61,7 +61,7 @@ private theorem find?_as_values (hrwf : r.WellFormed) (hval : r.asValues? rty = 
       exact ⟨⟨(k, s), List.sizeOf_snd_lt_sizeOf_list hmem⟩, hmem, v, hv, rfl, rfl⟩
   cases hl : L.find? (·.fst == k) with
   | none =>
-    cases hv : (r.find? k).bind (·.asValueAt? (rty.find? k)) with
+    cases hv : (r.attrs.find? k).bind (·.asValueAt? (rty.find? k)) with
     | none => rfl
     | some v => simpa using List.find?_eq_none.mp hl _ ((hiff k v).mpr hv)
   | some kv =>
@@ -74,7 +74,7 @@ Record types are closed: an attribute `r` does not mention must be undeclared
 (else `r` would not be concrete), so `m` cannot have it.
 -/
 theorem as_values_eq {r : PartialRecord} {m m' : Map Attr Value} {rty : RecordType}
-  (hrwf : r.WellFormed) (hmwf : m.WellFormed)
+  (hrwf : r.attrs.WellFormed) (hmwf : m.WellFormed)
   (hinst : InstanceOfType env (.record m) (.record rty))
   (hcons : PartialRecordConsistent r m)
   (hval : r.asValues? rty = .some m') :
@@ -89,7 +89,7 @@ theorem as_values_eq {r : PartialRecord} {m m' : Map Attr Value} {rty : RecordTy
   rw [hfind']
   have hc := hcons k
   simp only [PartialRecord.attr] at hc
-  cases hfind : r.find? k with
+  cases hfind : r.attrs.find? k with
   | none =>
     have hrty : rty.find? k = .none := by
       cases hd : rty.find? k with
@@ -120,7 +120,9 @@ theorem as_values_eq {r : PartialRecord} {m m' : Map Attr Value} {rty : RecordTy
 termination_by sizeOf r
 decreasing_by
   have := Data.Map.sizeOf_lt_of_find? hfind
-  simp only [AttrState.partialRecord.sizeOf_spec] at this
+  rcases r with ⟨⟨_⟩, _⟩
+  simp only [AttrState.partialRecord.sizeOf_spec, PartialRecord.mk.sizeOf_spec,
+    Data.Map.mk.sizeOf_spec] at *
   omega
 
 /-! ### What TPE knows about attributes and tags -/
@@ -137,17 +139,6 @@ theorem of_declared_consistent {a : Attr} (hinst : InstanceOfType env (.record m
     | required =>
       obtain ⟨v, hv⟩ := required_attribute_is_present hinst hd
       simp [AttrState.ofDeclared, hv]
-
-/-- `resolveAttr` returns what `r` states, else what the declared type implies. -/
-theorem resolve_attr_consistent {a : Attr} (hinst : InstanceOfType env (.record m) (.record rty))
-  (hcons : PartialRecordConsistent r m) :
-  AttrStateConsistent (r.resolveAttr a rty) (m.find? a)
-:= by
-  have hc := hcons a
-  simp only [PartialRecord.resolveAttr]
-  cases hv : r.attr a <;> rw [hv] at hc
-  case unknown => exact of_declared_consistent hinst
-  all_goals exact hc
 
 /-- Actions have no attributes or tags. -/
 theorem action_attrs_tags_empty {uid : EntityUID}
@@ -172,12 +163,10 @@ theorem entity_attr_consistent {uid : EntityUID} {a : Attr}
   case isTrue hact => simp [(action_attrs_tags_empty hwf hact).1]
   split
   case h_2 => simp
-  case h_1 ped rty hped hrty =>
+  case h_1 ped hped =>
     obtain ⟨e, hfind, hattrs, _⟩ := href uid ped hped
     simp only [Entities.attrsOrEmpty, hfind]
-    refine resolve_attr_consistent (r := ped.attrs.getD Map.empty)
-      (well_typed_entity_attributes hwf hfind hrty) ?_
-    cases hpa : ped.attrs <;> simp_all [PartialRecordConsistent, PartialRecord.attr]
+    exact hattrs a
 
 theorem entity_tag_consistent {uid : EntityUID} {tag : Tag}
   (hwf : InstanceOfWellFormedEnvironment req es env) (href : EntitiesRefine es pes) :
@@ -189,10 +178,9 @@ theorem entity_tag_consistent {uid : EntityUID} {tag : Tag}
   split
   case h_2 => simp
   case h_1 r htags =>
-    simp only [PartialEntities.tags, PartialEntities.get, Option.bind_eq_some_iff] at htags
-    obtain ⟨ped, hped, htags⟩ := htags
+    simp only [PartialEntities.tags, Option.map_eq_some_iff] at htags
+    obtain ⟨ped, hped, rfl⟩ := htags
     obtain ⟨e, hfind, _, _, ht⟩ := href uid ped hped
-    rw [htags, PartialIsValid.some_inv] at ht
     simpa [Entities.tagsOrEmpty, hfind] using ht tag
 
 /-! ### Concrete lookups as `find?` -/
@@ -257,12 +245,12 @@ private theorem attrStateAt_sound_of
     refine .inr ⟨_, to_option_some.mp (hst ▸ ih).value_inv, rfl, ?_⟩
     rw [getAttr_entity_toOption]
     exact entity_attr_consistent hwf href.2
-  case h_3 pr rty hst hty =>
+  case h_3 pr hst =>
     obtain ⟨m, hm, _, _, hcons⟩ := (hst ▸ ih).partialRecord_inv
     have hev := to_option_some.mp hm
     refine .inr ⟨_, hev, rfl, ?_⟩
     rw [getAttr_record_toOption]
-    exact resolve_attr_consistent (hty ▸ residual_well_typed_is_sound hwf hwt hev) hcons
+    exact hcons a
   case h_4 rty hst hty =>
     obtain ⟨v, hv⟩ := (hst ▸ ih).exists_inv rfl
     have hev := to_option_some.mp hv
@@ -286,7 +274,7 @@ theorem residualState_sound
     simp [residualState, Residual.evaluate, Except.toOption]
   | .var .context ty =>
     have hcr := href.1.2.2.2.1
-    cases hctx : preq.context <;> simp_all [residualState, Residual.evaluate, Except.toOption]
+    simp_all [residualState, Residual.evaluate, Except.toOption]
   | .getAttr x a ty =>
     have hwt' : Residual.WellTyped env x := by cases hwt <;> assumption
     simp only [residualState]

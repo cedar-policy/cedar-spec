@@ -443,6 +443,7 @@ pub mod tpe {
                         .attrs()
                         .map(|(key, state)| (key.to_string(), Self::from_inner(state)))
                         .unzip();
+                    out.closed = record.is_closed();
                 }
                 CoreAttrState::Present => out.set_kind(Kind::Present),
                 CoreAttrState::Absent => out.set_kind(Kind::Absent),
@@ -461,16 +462,13 @@ pub mod tpe {
 
     impl proto::PartialRequest {
         fn from_inner(req: &cedar_policy_core::tpe::request::PartialRequest) -> Self {
-            let (context, has_context) = match req.context() {
-                Some(c) => (partial_record_to_proto(c), true),
-                None => (Default::default(), false),
-            };
+            let context = req.context();
             Self {
                 principal: Some(proto::PartialEntityUid::from_inner(req.principal())),
                 action: Some(cedar_policy::proto::models::EntityUid::from(req.action())),
                 resource: Some(proto::PartialEntityUid::from_inner(req.resource())),
-                context,
-                has_context,
+                context: partial_record_to_proto(context),
+                context_closed: context.is_closed(),
             }
         }
     }
@@ -488,10 +486,7 @@ pub mod tpe {
 
     impl proto::PartialEntity {
         fn from_inner(entity: &cedar_policy_core::tpe::entities::PartialEntity) -> Self {
-            let (attrs, has_attrs) = match entity.attrs() {
-                Some(a) => (partial_record_to_proto(a), true),
-                None => (Default::default(), false),
-            };
+            let attrs = entity.attrs();
             let (ancestors, has_ancestors) = match entity.ancestors() {
                 Some(a) => (
                     a.iter()
@@ -501,18 +496,15 @@ pub mod tpe {
                 ),
                 None => (Default::default(), false),
             };
-            let (tags, has_tags) = match entity.tags() {
-                Some(t) => (partial_record_to_proto(t), true),
-                None => (Default::default(), false),
-            };
+            let tags = entity.tags();
             Self {
                 uid: Some(cedar_policy::proto::models::EntityUid::from(entity.uid())),
-                attrs,
+                attrs: partial_record_to_proto(attrs),
                 ancestors,
-                tags,
-                has_attrs,
+                tags: partial_record_to_proto(tags),
                 has_ancestors,
-                has_tags,
+                attrs_closed: attrs.is_closed(),
+                tags_closed: tags.is_closed(),
             }
         }
     }
@@ -554,7 +546,6 @@ pub mod tpe {
         fn from_unchecked(entity: &UncheckedPartialEntity) -> Self {
             Self {
                 uid: Some(cedar_proto::EntityUid::from(entity.uid.as_ref())),
-                has_attrs: entity.attrs.is_some(),
                 attrs: to_proto_exprs(&entity.attrs),
                 has_ancestors: entity.ancestors.is_some(),
                 ancestors: entity
@@ -563,8 +554,10 @@ pub mod tpe {
                     .flatten()
                     .map(|uid| cedar_proto::EntityUid::from(uid.as_ref()))
                     .collect(),
-                has_tags: entity.tags.is_some(),
                 tags: to_proto_exprs(&entity.tags),
+                // Unchecked records are built from user input, so they are open.
+                attrs_closed: false,
+                tags_closed: false,
             }
         }
     }
@@ -575,8 +568,8 @@ pub mod tpe {
                 principal: Some(proto::PartialEntityUid::from_inner(req.principal.as_ref())),
                 action: Some(cedar_proto::EntityUid::from(req.action.as_ref())),
                 resource: Some(proto::PartialEntityUid::from_inner(req.resource.as_ref())),
-                has_context: req.context.is_some(),
                 context: to_proto_exprs(&req.context),
+                context_closed: false,
             }
         }
     }

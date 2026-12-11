@@ -2,6 +2,7 @@ import Cedar.TPE.Input
 import Cedar.TPE.BatchedEvaluator
 import Cedar.Spec
 import Cedar.Thm.TPE.Input
+import Cedar.Thm.TPE.Close
 
 /-!
 Shared definitions and lemmas for batched evaluator theorems.
@@ -58,78 +59,92 @@ theorem actionEntities_refines {env : TypeEnv} {es : Entities}
       rw [hact] at hentry
       simpa only [Option.some.injEq] using hentry.symm
     subst hentry'
-    exact ⟨data, hdata, .some _ rfl λ _ => .unknown, .some _ rfl hanc.symm, .some _ rfl λ _ => .unknown⟩
+    exact ⟨data, hdata, λ _ => by simp [PartialRecord.attr, hattrs],
+      .some _ rfl hanc.symm, λ _ => by simp [PartialRecord.attr, htags]⟩
+
+/-- Holds because actions have no attributes or tags. -/
+theorem action_entities_records_wf {env : TypeEnv} {req : Request} {es : Entities}
+  (hwf : env.WellFormed) (hinst : InstanceOfSchema es env)
+  (hctx : RecordsWF req.context) :
+  ConcreteRecordsWF req es (actionEntities env.acts)
+:= by
+  refine ⟨hctx, λ uid d hd hsome => ?_⟩
+  obtain ⟨ped, hfind⟩ := Option.isSome_iff_exists.mp hsome
+  rw [actionEntities] at hfind
+  have hmem := Data.Map.mem_make_mem_list (Data.Map.find?_mem_toList hfind)
+  simp only [List.mem_map, Prod.mk.injEq] at hmem
+  obtain ⟨p, hp, rfl, _⟩ := hmem
+  have hact : env.acts.find? p.fst = .some p.snd :=
+    (Data.Map.in_list_iff_find?_some hwf.2.1.1).mp hp
+  rcases hinst.1 p.fst d hd with ⟨entry, hentry, _⟩ | ⟨hattrs, htags, _⟩
+  · exact (wf_env_disjoint_ets_acts hwf hentry hact).elim
+  · rw [hattrs, htags]
+    refine ⟨.mk Map.wf_empty (λ _ _ h => by simp at h), λ _ hv => ?_⟩
+    simp [Map.values, Map.empty, Map.toList] at hv
 
 variable {m : Data.Map Attr Value} {rty : RecordType}
-
-/-- `ofConcrete` states what is in `m`, and `absent` for what is declared but not in `m`. -/
-theorem ofConcrete_find? {a : Attr} :
-  (PartialRecord.ofConcrete m rty).find? a
-    = match m.find? a with
-      | .some v => .some (.value v)
-      | .none   => if (rty.find? a).isSome then .some .absent else .none
-:= by
-  rw [PartialRecord.ofConcrete, Map.make_find?_eq_list_find?, List.find?_append,
-    List.find?_map, List.find?_filterMap, Map.find?_eq_toList_find? rty]
-  cases hm : m.find? a with
-  | some v =>
-    rw [Map.find?_eq_toList_find?] at hm
-    obtain ⟨kv, hkv, rfl⟩ := Option.map_eq_some_iff.mp hm
-    simp [hkv, (by simpa using List.find?_some hkv : kv.fst = a), Function.comp_def]
-  | none =>
-    have hl : m.toList.find? (·.fst == a) = none := by
-      simpa [Map.find?_eq_toList_find?] using hm
-    have hp : (λ x : Attr × QualifiedType => Option.any (·.fst == a)
-        (if (m.find? x.fst).isSome then none else some (x.fst, AttrState.absent))) = (·.fst == a) := by
-      funext x; split <;> by_cases hx : x.fst = a <;> simp_all
-    cases hr : rty.toList.find? (·.fst == a) with
-    | none => simp [hl, hp, hr, Function.comp_def]
-    | some kv => simp [hl, hp, hr, hm, Function.comp_def, (by simpa using List.find?_some hr : kv.fst = a)]
-
-/-- `ofConcrete m rty` claims nothing about `m` that isn't true. -/
-theorem of_concrete_consistent :
-  PartialRecordConsistent (PartialRecord.ofConcrete m rty) m
-:= by
-  intro a
-  simp only [PartialRecord.attr, ofConcrete_find?]
-  cases m.find? a with
-  | none => simp only; split <;> simp
-  | some v => simp
-
-/-- `ofConcreteTags m` claims nothing about `m` that isn't true. -/
-theorem of_concrete_tags_consistent {m : Data.Map Tag Value} :
-  PartialRecordConsistent (PartialRecord.ofConcreteTags m) m
-:= by
-  intro a
-  simp only [PartialRecord.attr, PartialRecord.ofConcreteTags, Map.find?_mapOnValues]
-  cases m.find? a <;> constructor
 
 /-- What `partialRecordIsValid` guarantees about one attribute that `r` states. -/
 private theorem partialRecordIsValid_find? {schema : Schema} {r : PartialRecord}
   {k : Attr} {s : AttrState}
-  (h : partialRecordIsValid schema r rty = true) (hs : r.find? k = .some s) :
+  (h : partialRecordIsValid schema r rty = true) (hs : r.attrs.find? k = .some s) :
   ∃ qty, rty.find? k = .some qty ∧ (s = .absent → qty.isRequired = false) ∧
-    (∀ v, s = .value v → instanceOfType v qty.getType schema = true)
+    (s ≠ .absent → attrStateIsValidAt schema s qty.getType = true)
 := by
-  rw [partialRecordIsValid] at h
-  have hall := attach₂_all_find? h hs
+  rw [partialRecordIsValid, Bool.and_eq_true] at h
+  have hall := attach₂_all_find? h.2 hs
   split at hall <;> simp only [Bool.false_eq_true] at hall
   rename_i qty hd
-  grind [attrStateIsValidAt]
+  refine ⟨qty, hd, ?_, ?_⟩ <;> intro hs' <;> cases s <;> simp_all
+
+theorem ofValue_ne_absent {v : Value} {ty : CedarType} : AttrState.ofValue v ty ≠ .absent := by
+  unfold AttrState.ofValue
+  split
+  · split <;> simp
+  · simp
+
+mutual
+
+/-- If a concrete value closed against `ty` is valid at `ty`, the value is an instance of `ty`. -/
+theorem instanceOfType_of_ofValue_valid {schema : Schema} {v : Value} {ty : CedarType}
+  (hrwf : ∀ m, v = .record m → RecordsWF m)
+  (h : attrStateIsValidAt schema (AttrState.ofValue v ty) ty = true) :
+  instanceOfType v ty schema = true
+:= by
+  unfold AttrState.ofValue at h
+  split at h
+  · split at h
+    · simp only [attrStateIsValidAt] at h
+      exact instanceOfType_of_ofConcrete_valid (hrwf _ rfl) h
+    · simpa [attrStateIsValidAt] using h
+  · simpa [attrStateIsValidAt] using h
+termination_by sizeOf v
 
 /-- If `ofConcrete m rty` is valid, `m` is an instance of `rty`: the `absent` entries
-recover the "required attributes present" check. -/
-theorem instanceOfType_of_ofConcrete_valid {schema : Schema}
-  (hmwf : m.WellFormed)
+recover the "required attributes present" check, at every depth. -/
+theorem instanceOfType_of_ofConcrete_valid {schema : Schema} {m : Map Attr Value} {rty : RecordType}
+  (hrwf : RecordsWF m)
   (h : partialRecordIsValid schema (PartialRecord.ofConcrete m rty) rty = true) :
   instanceOfType (.record m) (.record rty) schema = true
 := by
+  have hmwf := hrwf.wf
   have hval : ∀ k v, (k, v) ∈ m.toList → ∃ qty, rty.find? k = .some qty ∧
       instanceOfType v qty.getType schema = true := by
     intro k v hmem
     have hw := (Data.Map.in_list_iff_find?_some hmwf).mp hmem
-    obtain ⟨qty, hd, _, hv⟩ := partialRecordIsValid_find? h (by rw [ofConcrete_find?, hw])
-    exact ⟨qty, hd, hv v rfl⟩
+    cases hd : rty.find? k with
+    | none =>
+      obtain ⟨_, hd', _⟩ := partialRecordIsValid_find? h (s := .value v)
+        (by rw [ofConcrete_attrs_find?, hd, hw]; rfl)
+      simp [hd] at hd'
+    | some qty =>
+      obtain ⟨_, hd', _, hv⟩ := partialRecordIsValid_find? h (s := AttrState.ofValue v qty.getType)
+        (by rw [ofConcrete_attrs_find?, hd, hw])
+      rw [hd] at hd'
+      cases hd'
+      have := Map.sizeOf_lt_of_find? hw
+      exact ⟨qty, rfl, instanceOfType_of_ofValue_valid (λ _ hv => hrwf.find? (hv ▸ hw))
+        (hv ofValue_ne_absent)⟩
   simp only [instanceOfType, Bool.and_eq_true, List.all_eq_true]
   refine ⟨⟨λ (k, v) hmem => ?_, λ ⟨(k, v), _⟩ hmem => ?_⟩, λ (k, _) _ => ?_⟩
   · obtain ⟨_, hd, _⟩ := hval k v hmem
@@ -140,13 +155,16 @@ theorem instanceOfType_of_ofConcrete_valid {schema : Schema}
     split
     · rename_i qty hd
       cases hm : m.find? k
-      · have := partialRecordIsValid_find? h (by rw [ofConcrete_find?, hm, hd]; rfl)
+      · have := partialRecordIsValid_find? h (s := .absent) (by rw [ofConcrete_attrs_find?, hd, hm])
         grind
       · simp [Map.contains, hm]
     · rfl
+termination_by sizeOf m
+
+end
 
 theorem as_partial_request_refines {req : Request} {ctxTy : RecordType}
-  (hwf : req.context.WellFormed) :
+  (hwf : RecordsWF req.context) :
   RequestRefines req (req.asPartialRequest ctxTy) := by
   simp only [Request.asPartialRequest, RequestRefines, PartialEntityUID.asEntityUID, Option.map_some]
   constructor
@@ -156,7 +174,8 @@ theorem as_partial_request_refines {req : Request} {ctxTy : RecordType}
   constructor
   · apply PartialIsValid.some <;> rfl
   constructor
-  · exact .some _ rfl (.partialRecord (Map.make_wf _) hwf of_concrete_consistent)
+  · exact .partialRecord (by rw [PartialRecord.ofConcrete]; exact Map.make_wf _)
+      hwf.wf (of_concrete_consistent hwf)
   constructor <;> trivial
 
 theorem any_refines_empty_entities :
@@ -186,29 +205,34 @@ theorem entities_refine_append (es : Entities) (m1 m2 : PartialEntities) :
       rw [h_find]
     exact h1 a e₂ h_find1
 
-theorem find?_as_partial {ets : EntitySchema} {es : Entities} {uid : EntityUID} :
-  (Entities.asPartial ets es).find? uid
-    = (es.find? uid).map (EntityData.asPartial · (attrsOrEmpty ets uid.ty))
+theorem find?_as_partial {es : Entities} {uid : EntityUID} :
+  (Entities.asPartial es).find? uid = (es.find? uid).map (EntityData.asPartial · Map.empty .none)
 := by
-  rw [Map.find?_eq_toList_find?, Map.find?_eq_toList_find? es]
-  simp only [Entities.asPartial, Map.toList_mk_id, List.find?_map]
-  cases hf : es.toList.find? (·.fst == uid) with
-  | none => simp [hf, Function.comp_def]
-  | some kv => simp [hf, (by simpa using List.find?_some hf : kv.fst = uid), Function.comp_def]
+  rw [Entities.asPartial]
+  exact find?_map_values_with_key (m := es) (f := λ _ data => EntityData.asPartial data Map.empty .none)
 
-theorem direct_request_and_entities_refine (ets : EntitySchema) (req : Request) (es : Entities)
-  (ctxTy : RecordType) (hwf : req.context.WellFormed) :
-  RequestAndEntitiesRefine req es (req.asPartialRequest ctxTy) (Entities.asPartial ets es) := by
+/-- Without declared types, `asPartial` lists exactly the concrete attributes and tags. -/
+theorem as_partial_empty_consistent {d : EntityData} :
+  PartialRecordConsistent (d.asPartial Map.empty .none).attrs d.attrs ∧
+  PartialRecordConsistent (d.asPartial Map.empty .none).tags d.tags
+:= by
+  constructor <;> intro a
+  · simp only [EntityData.asPartial, PartialRecord.attr, ofConcrete_attrs_find?, Map.find?_empty]
+    cases d.attrs.find? a <;> simp [PartialRecord.ofConcrete]
+  · simp only [EntityData.asPartial, PartialRecord.attr, PartialRecord.ofConcreteTags,
+      Map.find?_mapOnValues]
+    cases d.tags.find? a <;> simp
+
+theorem direct_request_and_entities_refine (req : Request) (es : Entities)
+  (ctxTy : RecordType) (hwf : RecordsWF req.context) :
+  RequestAndEntitiesRefine req es (req.asPartialRequest ctxTy) (Entities.asPartial es) := by
   constructor
   · exact as_partial_request_refines hwf
   · unfold EntitiesRefine
     intro uid data₂ h_find
     rw [find?_as_partial] at h_find
-    obtain ⟨data₁, h_find₁, h_eq⟩ := Option.map_eq_some_iff.mp h_find
-    exists data₁
-    exact ⟨h_find₁,
-           by simp [← h_eq, EntityData.asPartial, of_concrete_consistent],
-           by rw [← h_eq]; apply PartialIsValid.some <;> rfl,
-           by simp [← h_eq, EntityData.asPartial, of_concrete_tags_consistent]⟩
+    obtain ⟨data₁, h_find₁, rfl⟩ := Option.map_eq_some_iff.mp h_find
+    exact ⟨data₁, h_find₁, as_partial_empty_consistent.1, .some _ rfl rfl,
+      as_partial_empty_consistent.2⟩
 
 end Cedar.Thm

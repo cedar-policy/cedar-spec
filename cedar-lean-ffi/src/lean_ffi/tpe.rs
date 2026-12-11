@@ -211,7 +211,7 @@ mod test {
         PartialRecord::new(
             attrs
                 .into_iter()
-                .map(|(key, value)| (key.to_string(), PartialAttribute::value(value))),
+                .map(|(key, value)| (key.to_string(), PartialAttribute::Value(value))),
         )
     }
 
@@ -510,7 +510,7 @@ mod test {
 
         let account = PartialEntity::new(
             EntityUid::from_str(r#"Account::"checking""#).unwrap(),
-            Some(partial_attrs([
+            partial_attrs([
                 ("balance".into(), RestrictedExpression::new_long(10000)),
                 (
                     "owner".into(),
@@ -518,13 +518,13 @@ mod test {
                 ),
             ]),
             Some(HashSet::new()),
-            Some(empty_record()),
+            empty_record(),
             &schema,
         )
         .unwrap();
         let user = PartialEntity::new(
             EntityUid::from_str(r#"User::"alice""#).unwrap(),
-            Some(partial_attrs([
+            partial_attrs([
                 (
                     "name".into(),
                     RestrictedExpression::new_string("Alice".into()),
@@ -535,7 +535,7 @@ mod test {
                 r#"Account::"checking""#,
             )
             .unwrap()])),
-            Some(empty_record()),
+            empty_record(),
             &schema,
         )
         .unwrap();
@@ -598,7 +598,7 @@ mod test {
 
         let user = PartialEntity::new(
             EntityUid::from_str(r#"User::"alice""#).unwrap(),
-            Some(partial_attrs([
+            partial_attrs([
                 (
                     "name".into(),
                     RestrictedExpression::new_string("Alice".into()),
@@ -606,7 +606,7 @@ mod test {
                 ("age".into(), RestrictedExpression::new_long(30)),
             ]),
             Some(HashSet::new()),
-            Some(empty_record()),
+            empty_record(),
             &schema,
         )
         .unwrap();
@@ -658,7 +658,7 @@ mod test {
 
         let account = PartialEntity::new(
             EntityUid::from_str(r#"Account::"checking""#).unwrap(),
-            Some(partial_attrs([
+            partial_attrs([
                 ("balance".into(), RestrictedExpression::new_long(10000)),
                 (
                     "owner".into(),
@@ -666,13 +666,13 @@ mod test {
                 ),
             ]),
             Some(HashSet::new()),
-            Some(empty_record()),
+            empty_record(),
             &schema,
         )
         .unwrap();
         let user = PartialEntity::new(
             EntityUid::from_str(r#"User::"alice""#).unwrap(),
-            Some(partial_attrs([
+            partial_attrs([
                 (
                     "name".into(),
                     RestrictedExpression::new_string("Alice".into()),
@@ -683,7 +683,7 @@ mod test {
                 r#"Account::"checking""#,
             )
             .unwrap()])),
-            Some(empty_record()),
+            empty_record(),
             &schema,
         )
         .unwrap();
@@ -742,7 +742,7 @@ mod test {
 
         let user = PartialEntity::new(
             EntityUid::from_str(r#"User::"alice""#).unwrap(),
-            Some(partial_attrs([
+            partial_attrs([
                 (
                     "name".into(),
                     RestrictedExpression::new_string("Alice".into()),
@@ -753,7 +753,7 @@ mod test {
                 r#"Account::"checking""#,
             )
             .unwrap()])),
-            Some(empty_record()),
+            empty_record(),
             &schema,
         )
         .unwrap();
@@ -762,7 +762,7 @@ mod test {
             EntityUid::from_str(r#"Account::"checking""#).unwrap(),
             empty_record(), // unknown attrs
             Some(HashSet::new()),
-            Some(empty_record()),
+            empty_record(),
             &schema,
         )
         .unwrap();
@@ -843,7 +843,7 @@ mod test {
 
         let account = PartialEntity::new(
             EntityUid::from_str(r#"Account::"checking""#).unwrap(),
-            Some(partial_attrs([
+            partial_attrs([
                 ("balance".into(), RestrictedExpression::new_long(10000)),
                 (
                     "owner".into(),
@@ -851,13 +851,13 @@ mod test {
                 ),
             ]),
             Some(HashSet::new()),
-            Some(empty_record()),
+            empty_record(),
             &schema,
         )
         .unwrap();
         let user = PartialEntity::new(
             EntityUid::from_str(r#"User::"alice""#).unwrap(),
-            Some(partial_attrs([
+            partial_attrs([
                 (
                     "name".into(),
                     RestrictedExpression::new_string("Alice".into()),
@@ -868,7 +868,7 @@ mod test {
                 r#"Account::"checking""#,
             )
             .unwrap()])),
-            Some(empty_record()),
+            empty_record(),
             &schema,
         )
         .unwrap();
@@ -1206,9 +1206,9 @@ mod test {
         .unwrap();
         let action_entity = PartialEntity::new(
             EntityUid::from_str(r#"Action::"action""#).unwrap(),
-            Some(empty_record()),
+            empty_record(),
             Some(HashSet::new()),
-            Some(empty_record()),
+            empty_record(),
             &schema,
         )
         .unwrap();

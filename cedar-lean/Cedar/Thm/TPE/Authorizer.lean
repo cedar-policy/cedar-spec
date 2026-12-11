@@ -91,8 +91,8 @@ theorem evaluatePolicies_residuals_equiv
   (h : isAuthorized.evaluatePolicies schema policies preq pes = Except.ok rps) :
   ResidualPoliciesEquiv policies rps req es
 := by
-  have h_ref := consistent_checks_ensure_refinement hv
   have ⟨env, h_schema_env, h_wf⟩ := isValidAndConsistent_env hv
+  have h_ref := consistent_checks_ensure_refinement h_schema_env hv
   simp only [isAuthorized.evaluatePolicies, bind_pure_comp, List.mapM_ok_iff_forall₂] at h
   apply List.Forall₂.imp _ h
   intro p rp h₂
