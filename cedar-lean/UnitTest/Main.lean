@@ -24,6 +24,7 @@ import UnitTest.PartialSchema
 import UnitTest.Proto
 import UnitTest.Wildcard
 import UnitTest.TPE
+import UnitTest.TypedCompiler
 import UnitTest.Levels
 
 open UnitTest
@@ -39,6 +40,7 @@ def tests :=
   Proto.tests ++
   CedarProto.tests ++
   TPE.tests ++
+  TypedCompiler.tests ++
   Levels.tests
 
 def main : IO UInt32 := do
