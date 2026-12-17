@@ -1033,10 +1033,11 @@ theorem ofEnv_entities_is_wf
 theorem entity_uid_wf_implies_sym_entities_is_valid_entity_uid
   {Γ : TypeEnv} {uid : EntityUID}
   (hwf : Γ.WellFormed)
-  (huid : EntityUID.WellFormed Γ uid) :
+  (huid : Γ.schema.isValidEntityUID uid) :
   (SymEnv.ofEnv Γ).entities.isValidEntityUID uid
 := by
   simp only [SymEntities.isValidEntityUID]
+  simp only [Schema.isValidEntityUID, TypeEnv.schema_ets, TypeEnv.schema_acts, Bool.or_eq_true] at huid
   cases huid with
   | inl huid =>
     simp only [EntitySchema.isValidEntityUID] at huid
@@ -1094,7 +1095,7 @@ theorem env_valid_uid_implies_sym_env_valid_uid
     | inl hinst_data =>
       have ⟨entry, hfind_entry, hvalid_uid, _⟩ := hinst_data
       simp only [
-        EntityUID.WellFormed,
+        Schema.isValidEntityUID, TypeEnv.schema_ets, TypeEnv.schema_acts, Bool.or_eq_true,
         EntitySchemaEntry.isValidEntityEID,
         EntitySchema.isValidEntityUID,
         hfind_entry,
@@ -1108,7 +1109,7 @@ theorem env_valid_uid_implies_sym_env_valid_uid
         exact hvalid_uid
     | inr hinst_data =>
       have ⟨_, _, ⟨_, hfind_acts, _⟩⟩ := hinst_data
-      simp only [EntityUID.WellFormed]
+      simp only [Schema.isValidEntityUID, TypeEnv.schema_ets, TypeEnv.schema_acts, Bool.or_eq_true]
       apply Or.inr
       simp only [ActionSchema.contains, hfind_acts, Option.isSome]
   · contradiction

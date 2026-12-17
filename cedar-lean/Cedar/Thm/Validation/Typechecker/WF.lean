@@ -127,8 +127,11 @@ def EntitySchema.WellFormed (env : TypeEnv) (ets : EntitySchema) : Prop :=
   Map.WellFormed ets ∧
   ∀ ety entry, ets.find? ety = some entry → entry.WellFormed env
 
-def EntityUID.WellFormed (env : TypeEnv) (uid : EntityUID) : Prop :=
-  env.ets.isValidEntityUID uid ∨ env.acts.contains uid
+@[simp] theorem TypeEnv.schema_ets (env : TypeEnv) : env.schema.ets = env.ets := by
+  simp [TypeEnv.schema]
+
+@[simp] theorem TypeEnv.schema_acts (env : TypeEnv) : env.schema.acts = env.acts := by
+  simp [TypeEnv.schema]
 
 theorem EntitySchema.attrs?_eq_map_find? {ets : EntitySchema} {ety : EntityType} :
   ets.attrs? ety = (ets.find? ety).map EntitySchemaEntry.attrs
@@ -382,12 +385,11 @@ theorem wf_env_implies_attrs_lifted {env : TypeEnv} {ety : EntityType} {attrs : 
 
 theorem wf_env_implies_action_wf {env : TypeEnv}
   (hwf : env.WellFormed) :
-  EntityUID.WellFormed env env.reqty.action
+  env.schema.isValidEntityUID env.reqty.action
 := by
   have ⟨_, _, hwf_req⟩ := hwf
   have ⟨_, hact, _⟩ := hwf_req
-  apply Or.inr
-  simp [ActionSchema.contains, hact]
+  simp [Schema.isValidEntityUID, ActionSchema.contains, hact]
 
 theorem wf_env_disjoint_ets_acts
   {env : TypeEnv} {uid : EntityUID}

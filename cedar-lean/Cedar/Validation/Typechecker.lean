@@ -61,7 +61,7 @@ public def typeOfLit (p : Prim) (env : TypeEnv) : ResultType :=
   | .int _         => ok .int
   | .string _      => ok .string
   | .entityUID uid =>
-    if env.ets.isValidEntityUID uid || env.acts.contains uid
+    if env.schema.isValidEntityUID uid
     then ok (.entity uid.ty)
     else err (.unknownEntity uid.ty)
 

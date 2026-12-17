@@ -80,7 +80,7 @@ theorem partial_eval_well_typed_var {env : TypeEnv} {v : Var} {ty : CedarType} {
     rcases h_wf with ⟨hwf, ⟨_, h_action, _, _⟩, _⟩
     have : InstanceOfEntityType env.reqty.action env.reqty.action.ty env := by
       have ⟨_, _, _, hwf_act, _⟩ := hwf
-      simp [InstanceOfEntityType, EntityUID.WellFormed, ActionSchema.contains, hwf_act]
+      simp [InstanceOfEntityType, Schema.isValidEntityUID, TypeEnv.schema_ets, TypeEnv.schema_acts, ActionSchema.contains, hwf_act]
     rw [←h_av, h_action]
     exact well_typed_entity this
   case context =>

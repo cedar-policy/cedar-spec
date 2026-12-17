@@ -36,7 +36,7 @@ public inductive Prim.WellTyped (env : TypeEnv) : Prim → CedarType → Prop
   | string (s : String) :
     WellTyped env (.string s) .string
   | entityUID (uid : EntityUID)
-    (h₁ : env.ets.isValidEntityUID uid ∨ env.acts.contains uid) :
+    (h₁ : env.schema.isValidEntityUID uid) :
     WellTyped env (.entityUID uid) (.entity uid.ty)
 
 public inductive Var.WellTyped (env : TypeEnv) : Var → CedarType → Prop

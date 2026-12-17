@@ -29,8 +29,7 @@ theorem instance_of_entity_type_refl {e : EntityUID} {ety : EntityType} {env : T
 := by
   simp only [InstanceOfEntityType, instanceOfEntityType]
   intro h₀
-  simp only [Bool.and_eq_true, beq_iff_eq, Bool.or_eq_true] at h₀
-  simp only [EntityUID.WellFormed]
+  simp only [Bool.and_eq_true, beq_iff_eq] at h₀
   exact h₀
 
 theorem instance_of_ext_type_refl {ext : Ext} {extty : ExtType} :

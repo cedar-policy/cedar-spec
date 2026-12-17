@@ -195,6 +195,11 @@ public structure Schema where
   acts : ActionSchema
 deriving Inhabited
 
+/-- Is `uid` a declared action, or a valid entity of a declared entity type? -/
+@[expose]
+public def Schema.isValidEntityUID (schema : Schema) (uid : EntityUID) : Bool :=
+  schema.ets.isValidEntityUID uid || schema.acts.contains uid
+
 public structure RequestType where
   principal : EntityType
   action : EntityUID

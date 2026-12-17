@@ -78,7 +78,7 @@ InstanceOfType env v (Residual.var var ty).typeOf
     have : InstanceOfEntityType env.reqty.action env.reqty.action.ty env := by
       have ⟨_, _, ⟨_, hwf_act, _⟩⟩ := hwf
       simp [
-        InstanceOfEntityType, EntityUID.WellFormed,
+        InstanceOfEntityType, Schema.isValidEntityUID, TypeEnv.schema_ets, TypeEnv.schema_acts,
         ActionSchema.contains, hwf_act,
       ]
     exact InstanceOfType.instance_of_entity env.reqty.action env.reqty.action.ty this
