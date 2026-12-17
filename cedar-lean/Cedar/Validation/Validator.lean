@@ -53,6 +53,13 @@ public def Schema.environments (schema : Schema) : List TypeEnv :=
   })
 
 /--
+Return every request environment of the schema: `Schema.environments` without
+the context types. This mirrors `Schema::request_envs` in the Rust `cedar-policy` API.
+-/
+public def Schema.requestEnvs (schema : Schema) : List RequestEnv :=
+  schema.environments.map (·.reqty.toRequestEnv)
+
+/--
   Return all the schema-defined environments for a particular `action`, or
   `none` if this action is not declared in the schema.
 
@@ -97,6 +104,8 @@ public inductive ValidationError where
   | typeError (pid : PolicyID) (error : TypeError)
   | levelError (pid : PolicyID)
   | impossiblePolicy (pid : PolicyID)
+  /-- `req` is not a request environment of the schema given to `Schema.validateForReq`. -/
+  | noEnvironment (req : RequestEnv)
 deriving Repr, BEq
 
 public instance : ToString ValidationError where
@@ -104,6 +113,8 @@ public instance : ToString ValidationError where
   | .typeError pid error => s!"typeError for {pid}: {repr error}"
   | .levelError pid => s!"levelError for {pid}"
   | .impossiblePolicy pid => s!"impossiblePolicy: {pid}"
+  | .noEnvironment req =>
+    s!"noEnvironment: principal {req.principal}, action {req.action}, resource {req.resource}"
 
 public abbrev ValidationResult := Except ValidationError Unit
 
@@ -237,6 +248,21 @@ none are guaranteed to be false under all possible environments.
 public def validateWithLevel (policies : Policies) (schema : Schema) (level : Nat) : ValidationResult :=
   policies.forM (typecheckPolicyWithEnvironments (typecheckPolicyWithLevel · level) · schema)
 
+/--
+Validate a set of policies for one request environment. Each policy is checked
+as by `validate`, but only in the type environment of `req`.
+
+Unlike `validate`, this does not report `impossiblePolicy`, since a policy that
+is false for `req` may apply to other request environments. It fails with
+`noEnvironment` if `req` is not a request environment of the schema.
+-/
+public def Schema.validateForReq (schema : Schema) (req : RequestEnv) (policies : Policies) : ValidationResult :=
+  match schema.environment? req.principal req.resource req.action with
+  | none     => .error (.noEnvironment req)
+  | some env => policies.forM λ policy => do
+    (checkEntities schema policy.toExpr).mapError (.typeError policy.id)
+    discard (typecheckPolicy policy env)
+
 ----- Derivations -----
 
 deriving instance Repr for ValidationError
@@ -256,6 +282,7 @@ public def validationErrorToJson : ValidationError → Lean.Json
   | .typeError _ (.incompatibleSetTypes _) => "incompatibleSetTypes"
   | .levelError _ => "levelError"
   | .impossiblePolicy _ => "impossiblePolicy"
+  | .noEnvironment _ => "noEnvironment"
 
 public instance : Lean.ToJson ValidationError where
   toJson := validationErrorToJson

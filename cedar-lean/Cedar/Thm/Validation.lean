@@ -188,4 +188,81 @@ theorem validation_is_sound_response (policies : Policies) (schema : Schema) (re
   · exact Or.inr (Or.inr h)
   · rw [herr] at h; exact absurd h (by simp)
 
+/-- `Schema.validateForReq` succeeds only for a request environment of the schema. -/
+theorem validate_for_req_mem_env {schema : Schema} {req : RequestEnv} {policies : Policies} :
+  schema.validateForReq req policies = .ok () →
+  req ∈ schema.requestEnvs
+:= by
+  intro h
+  simp only [Schema.validateForReq] at h
+  split at h
+  · cases h
+  · rename_i env henv
+    simp only [Schema.requestEnvs, List.mem_map]
+    refine ⟨env, environment_some_mem_environments henv, ?_⟩
+    simp only [Schema.environment?] at henv
+    cases h_find : schema.acts.find? req.action <;>
+      simp only [h_find, Option.bind_none_fun, Option.bind_some_fun, reduceCtorEq] at henv
+    split at henv <;> simp only [reduceCtorEq, Option.some.injEq] at henv
+    subst henv
+    rfl
+
+/--
+Policies that validate against a well-formed schema also validate for each of
+its request environments.
+-/
+theorem validate_implies_validate_for_req {schema : Schema} {req : RequestEnv} {policies : Policies} :
+  schema.validateWellFormed = .ok () →
+  validate policies schema = .ok () →
+  req ∈ schema.requestEnvs →
+  schema.validateForReq req policies = .ok ()
+:= by
+  intro hwf hv hreq
+  simp only [Schema.requestEnvs, List.mem_map] at hreq
+  obtain ⟨env, henv, rfl⟩ := hreq
+  simp only [Schema.validateForReq, RequestType.toRequestEnv, mem_environments_environment_some hwf henv]
+  apply List.all_ok_implies_forM_ok
+  intro policy hpol
+  -- `validate` checks the policy's entities, and typechecks it in every environment.
+  unfold validate at hv
+  have h := List.forM_ok_implies_all_ok' hv policy hpol
+  simp only [typecheckPolicyWithEnvironments, Except.mapError] at h
+  simp_do_let (checkEntities schema policy.toExpr) as hce at h
+  cases hts : List.mapM (typecheckPolicy policy) schema.environments with
+  | error => simp only [hts, Except.bind_err, reduceCtorEq] at h
+  | ok ts =>
+    obtain ⟨tx, -, htx⟩ := List.mapM_ok_implies_all_ok hts env henv
+    simp only [Except.mapError, htx]
+    rfl
+
+/--
+The counterpart of `validation_is_sound` for `Schema.validateForReq`: if a set of
+policies validates for the request environment of a request, and the request and
+entities are consistent with a well-formed schema, then evaluating each policy
+produces a boolean value or one of the errors that validation cannot rule out.
+-/
+theorem validate_for_req_is_sound {schema : Schema} {policies : Policies} {request : Request} {entities : Entities} :
+  schema.validateWellFormed = .ok () →
+  schema.validateForReq request.toRequestEnv policies = .ok () →
+  validateRequest schema request = .ok () →
+  validateEntities schema entities = .ok () →
+  AllEvaluateToBool policies request entities
+:= by
+  intro hwf hvr hr he
+  obtain ⟨env, henv, hinst⟩ :=
+    request_and_entities_validate_implies_instance_of_wf_schema schema request entities hwf hr he
+  -- `env` is the environment that `validateForReq` uses for the request.
+  have hreqty := hinst.2.1
+  obtain ⟨⟨hpty, -⟩, haction, ⟨hrty, -⟩, -⟩ := hreqty
+  have henv? := mem_environments_environment_some hwf henv
+  rw [hpty, hrty, ← haction] at henv?
+  simp only [Schema.validateForReq, Request.toRequestEnv, henv?] at hvr
+  intro policy hpol
+  have h := List.forM_ok_implies_all_ok' hvr policy hpol
+  simp only [Except.mapError] at h
+  simp_do_let (checkEntities schema policy.toExpr) as hce at h
+  cases htc : typecheckPolicy policy env with
+  | error => simp [htc] at h; contradiction
+  | ok tx => exact typecheck_policy_is_sound hinst htc
+
 end Cedar.Thm

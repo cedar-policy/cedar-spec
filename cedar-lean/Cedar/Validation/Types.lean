@@ -195,12 +195,26 @@ public structure Schema where
   acts : ActionSchema
 deriving Inhabited
 
+/--
+Mirrors `RequestEnv` in the Rust `cedar-policy` API. Contains no context.
+-/
+public structure RequestEnv where
+  principal : EntityType
+  action : EntityUID
+  resource : EntityType
+deriving Repr, DecidableEq, Inhabited
+
 public structure RequestType where
   principal : EntityType
   action : EntityUID
   resource : EntityType
   context : RecordType
 deriving Inhabited
+
+/-- The request environment of a request type: the request type without its context type. -/
+@[expose]
+public def RequestType.toRequestEnv (reqty : RequestType) : RequestEnv :=
+  { principal := reqty.principal, action := reqty.action, resource := reqty.resource }
 
 public structure TypeEnv where
   ets : EntitySchema
@@ -323,3 +337,12 @@ public def decEntitySchemaEntry (e₁ e₂: EntitySchemaEntry) : Decidable (e₁
 public instance : DecidableEq EntitySchemaEntry := decEntitySchemaEntry
 
 end Cedar.Validation
+
+namespace Cedar.Spec
+
+/-- The request environment of a request: its principal type, action and resource type. -/
+@[expose]
+public def Request.toRequestEnv (request : Request) : Validation.RequestEnv :=
+  { principal := request.principal.ty, action := request.action, resource := request.resource.ty }
+
+end Cedar.Spec
