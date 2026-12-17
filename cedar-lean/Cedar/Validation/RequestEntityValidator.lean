@@ -48,8 +48,7 @@ public def instanceOfBoolType (b : Bool) (bty : BoolType) : Bool :=
   | _, _ => false
 
 public def instanceOfEntityType (e : EntityUID) (ety : EntityType) (schema : Schema) : Bool :=
-  ety == e.ty &&
-  (schema.ets.isValidEntityUID e || schema.acts.contains e)
+  ety == e.ty && schema.isValidEntityUID e
 
 public def instanceOfExtType (ext : Ext) (extty: ExtType) : Bool :=
 match ext, extty with

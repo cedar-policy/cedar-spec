@@ -48,7 +48,7 @@ theorem type_of_lit_is_sound {l : Prim} {c₁ c₂ : Capabilities} {env : TypeEn
     subst c₂ ty
     apply And.intro empty_guarded_capabilities_invariant
     apply InstanceOfType.instance_of_entity
-    simp only [InstanceOfEntityType, EntityUID.WellFormed, true_and]
+    simp only [InstanceOfEntityType, true_and]
     assumption
   all_goals {
     have ⟨h₃, h₄⟩ := h₃

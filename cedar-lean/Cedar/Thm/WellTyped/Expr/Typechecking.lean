@@ -43,7 +43,7 @@ theorem typechecked_is_well_typed_after_lifting_lit
   typeOf (Expr.lit p) c₁ env = Except.ok (ty, c₂) → TypedExpr.WellTyped env ty.liftBoolTypes
 := by
   intro h₂
-  simp only [typeOf, typeOfLit, List.empty_eq, Function.comp_apply, Bool.or_eq_true, ok] at h₂
+  simp only [typeOf, typeOfLit, List.empty_eq, Function.comp_apply, ok] at h₂
   split at h₂ <;> try simp at h₂ ; rcases h₂ with ⟨h₂, _⟩
   · simp only [← h₂, TypedExpr.liftBoolTypes, CedarType.liftBoolTypes, BoolType.lift]
     exact TypedExpr.WellTyped.lit (Prim.WellTyped.bool true)

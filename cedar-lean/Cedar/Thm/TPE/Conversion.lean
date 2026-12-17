@@ -191,7 +191,8 @@ theorem conversion_preserves_typedness:
         apply Residual.WellTyped.val
         apply InstanceOfType.instance_of_entity
         simp [InstanceOfEntityType]
-        unfold EntityUID.WellFormed
+        unfold Schema.isValidEntityUID
+        simp only [TypeEnv.schema_ets, TypeEnv.schema_acts]
         exact h₁
   | var v ty' =>
     simp [TypedExpr.toResidual] at h ⊢

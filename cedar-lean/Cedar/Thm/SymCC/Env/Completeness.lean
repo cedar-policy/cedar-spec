@@ -38,8 +38,9 @@ private theorem sym_entities_is_valid_entity_uid_implies_entity_uid_wf
   {Γ : TypeEnv} {uid : EntityUID}
   (hwf : Γ.WellFormed)
   (huid : (SymEnv.ofEnv Γ).entities.isValidEntityUID uid) :
-  EntityUID.WellFormed Γ uid
+  Γ.schema.isValidEntityUID uid
 := by
+  simp only [Schema.isValidEntityUID, TypeEnv.schema_ets, TypeEnv.schema_acts, Bool.or_eq_true]
   simp only [
     SymEnv.ofEnv,
     SymEntities.ofSchema,

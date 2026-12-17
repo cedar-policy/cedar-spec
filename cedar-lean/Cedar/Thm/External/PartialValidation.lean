@@ -100,7 +100,7 @@ theorem entity_reference_validation_soundness
     (hlink : link p c = .ok t)
     (hvalid : instanceOfEntityType uid ety p.validationView = true) :
     instanceOfEntityType uid ety t.validationView = true := by
-  simp only [instanceOfEntityType, Bool.and_eq_true, Bool.or_eq_true] at hvalid ⊢
+  simp only [instanceOfEntityType, Schema.isValidEntityUID, Bool.and_eq_true, Bool.or_eq_true] at hvalid ⊢
   obtain ⟨hty, hentity | haction⟩ := hvalid
   · refine ⟨hty, .inl ?_⟩
     simp only [EntitySchema.isValidEntityUID, validationView_find?_ets] at hentity ⊢
