@@ -837,4 +837,25 @@ theorem schema_validate_well_formed_is_complete
   rw [hacts_eq]
   exact (Map.in_list_iff_find?_some hmap).mp hmem
 
+/--
+In a well-formed schema, `Schema.environment?` returns each environment of
+`Schema.environments` for its request type. This is the converse of
+`environment_some_mem_environments`.
+-/
+theorem mem_environments_environment_some {schema : Schema} {env : TypeEnv}
+  (hwf : schema.validateWellFormed = .ok ())
+  (h : env ∈ schema.environments) :
+  schema.environment? env.reqty.principal env.reqty.resource env.reqty.action = .some env
+:= by
+  obtain ⟨hets, hacts, entry, hmem, hp, hr, hctx⟩ := mem_environments h
+  -- The action map is well-formed, so `find?` returns the entry `Schema.environments` used.
+  have hmap : Map.WellFormed schema.acts :=
+    hacts ▸ (env_validate_well_formed_is_sound (List.forM_ok_implies_all_ok' hwf env h)).2.1.1
+  have hfind := (Map.in_list_iff_find?_some hmap).mp hmem
+  obtain ⟨ets, acts, ⟨principal, action, resource, context⟩⟩ := env
+  simp only at hets hacts hfind hp hr hctx ⊢
+  subst hets hacts hctx
+  simp [Schema.environment?, hfind, Set.contains_prop_bool_equiv.mpr hp,
+    Set.contains_prop_bool_equiv.mpr hr]
+
 end Cedar.Thm
