@@ -224,6 +224,75 @@ public def typecheckPolicyWithEnvironments (tc : Policy → TypeEnv → Except V
   if allFalse policyTypes then .error (.impossiblePolicy policy.id) else .ok ()
 
 /--
+Type a principal or resource scope template for variable `v`, of type `ety`,
+where any slot is an entity of type `T`. The slots typed expression is a
+placeholder that carries only its type since typed expressions cannot represent slots.
+-/
+public def typeOfTemplateScope (v : Var) (ety T : EntityType) (env : TypeEnv) : ScopeTemplate → ResultType
+  | .any                       => typeOf (Scope.any.toExpr v) ∅ env
+  | .eq (.entityUID e)         => typeOf ((Scope.eq e).toExpr v) ∅ env
+  | .mem (.entityUID e)        => typeOf ((Scope.mem e).toExpr v) ∅ env
+  | .is ety'                   => typeOf ((Scope.is ety').toExpr v) ∅ env
+  | .isMem ety' (.entityUID e) => typeOf ((Scope.isMem ety' e).toExpr v) ∅ env
+  | .eq (.slot _)              => slot (if ety = T then .anyBool else .ff)
+  | .mem (.slot _)             => slot inType
+  | .isMem ety' (.slot _)      => slot (if ety' = ety then inType else .ff)
+where
+  slot (b : BoolType) : ResultType := .ok (.lit (.bool true) (.bool b), ∅)
+  inType : BoolType := if env.descendentOf ety T then .anyBool else .ff
+
+/--
+Type a template `t` in `env` with the slot type bindings `pT` and `rT` for `?principal` and `?resource` respectively.
+-/
+public def typeOfTemplate (t : Template) (env : TypeEnv) (pT rT : EntityType) : ResultType := do
+  let a := env.reqty.action
+  let p ← typeOfTemplateScope .principal env.reqty.principal pT env
+    (match t.principalScope with | .principalScope s => s)
+  typeOfAnd p (do
+    let q ← typeOf (substituteAction a t.actionScope.toExpr) ∅ env
+    typeOfAnd q (do
+      let r ← typeOfTemplateScope .resource env.reqty.resource rT env
+        (match t.resourceScope with | .resourceScope s => s)
+      typeOfAnd r (typeOf (substituteAction a t.condition.toExpr) ∅ env)))
+
+/--
+Check that template `t` is Boolean-typed in `env`, for all possible links
+-/
+public def typecheckTemplate (t : Template) (id : PolicyID) (env : TypeEnv) : Except ValidationError TypedExpr :=
+  -- Checking with `?principal : typeof(principal)` and `?resource : typeof(resource)` is representative of all links
+  match typeOfTemplate t env env.reqty.principal env.reqty.resource with
+  | .ok (tx, _) =>
+    if tx.typeOf ⊑ .bool .anyBool
+    then .ok tx
+    else .error (.typeError id (.unexpectedType tx.typeOf))
+  | .error e => .error (.typeError id e)
+
+public def _root_.Cedar.Spec.ScopeTemplate.checkEntities (schema : Schema) (v : Var) : ScopeTemplate → Except TypeError Unit
+  | .any                       => .ok ()
+  | .eq (.entityUID e)         => Validation.checkEntities schema ((Scope.eq e).toExpr v)
+  | .mem (.entityUID e)        => Validation.checkEntities schema ((Scope.mem e).toExpr v)
+  | .is ety                    => Validation.checkEntities schema ((Scope.is ety).toExpr v)
+  | .isMem ety (.entityUID e)  => Validation.checkEntities schema ((Scope.isMem ety e).toExpr v)
+  | .eq (.slot _) | .mem (.slot _) => .ok ()
+  | .isMem ety (.slot _)       => Validation.checkEntities schema ((Scope.is ety).toExpr v)
+
+public def _root_.Cedar.Spec.Template.checkEntities (schema : Schema) (t : Template) : Except TypeError Unit := do
+  (match t.principalScope with | .principalScope s => s).checkEntities schema .principal
+  Validation.checkEntities schema t.actionScope.toExpr
+  (match t.resourceScope with | .resourceScope s => s).checkEntities schema .resource
+  Validation.checkEntities schema t.condition.toExpr
+
+/--
+Validate an unlinked template to check that all possible links are boolean-typed
+under all environments, and there is at least one link possible which is not
+guaranteed to be false under all environments.
+-/
+public def validateTemplate (t : Template) (id : PolicyID) (schema : Schema) : ValidationResult := do
+  (t.checkEntities schema).mapError (.typeError id)
+  let templateTypes ← schema.environments.mapM (typecheckTemplate t id)
+  if allFalse templateTypes then .error (.impossiblePolicy id) else .ok ()
+
+/--
 Analyze a set of policies to check that all are boolean-typed, and that
 none are guaranteed to be false under all possible environments.
 -/
