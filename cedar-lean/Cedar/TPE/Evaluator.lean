@@ -43,12 +43,85 @@ def someOrSelf : Option Value → CedarType → Residual → Residual
   | .some v, ty, _   => .val v ty
   | .none,   _, self => self
 
+/--
+What we know about `uid`'s tag `tag`.
+
+Actions never have tags. Otherwise a tag the entity's tags do not list is absent if they are closed
+(as for a concrete entity) and unknown if not.
+-/
+def entityTag (env : TypeEnv) (es : PartialEntities) (uid : EntityUID) (tag : Tag) : AttrState :=
+  if env.acts.contains uid then .absent else
+  match es.tags uid with
+  | .some tags => tags.attr tag
+  | .none      => .unknown
+
+/--
+What we know about an entity's attribute, given the partial entity data.
+-/
+def entityAttr (env : TypeEnv) (es : PartialEntities) (uid : EntityUID) (a : Attr) : AttrState :=
+  -- Actions never have attributes.
+  if env.acts.contains uid then .absent else
+  -- The attributes of an entity in the store were closed against the schema, so they list what
+  -- the schema determines. A missing entity might not exist, so nothing is known.
+  match es.find? uid with
+  | .some ped => ped.attrs.attr a
+  | .none     => .unknown
+
+mutual
+
+/--
+What TPE knows about a residual value
+-/
+def residualState (env : TypeEnv) (req : PartialRequest) (es : PartialEntities) :
+  Residual → AttrState
+  | .val v _ => .value v
+  | .var .context _ =>
+    .partialRecord req.context
+  | .getAttr r a _ => attrStateAt env req es r a
+  | .binaryApp .getTag r₁ r₂ _ =>
+    match residualState env req es r₁, residualState env req es r₂ with
+    | .value (.prim (.entityUID uid)), .value (.prim (.string tag)) => entityTag env es uid tag
+    | _, _ => .unknown
+  | _ => .unknown
+
+/--
+What TPE knows about attribute `a` of the value residual `r` denotes.
+-/
+def attrStateAt (env : TypeEnv) (req : PartialRequest) (es : PartialEntities)
+  (r : Residual) (a : Attr) : AttrState :=
+  match residualState env req es r, r.typeOf with
+  | .value (.record m), _ =>
+    match m.find? a with
+    | .some v => .value v
+    | .none   => .absent
+  | .value (.prim (.entityUID uid)), _ => entityAttr env es uid a
+  | .partialRecord pr, _ => pr.attr a
+  -- A record known to exist has its declared attributes.
+  | .present, .record rty => AttrState.ofDeclared (rty.find? a)
+  | _, _ => .unknown
+
+end
+
+/--
+Reduce a resolved attribute state to a residual
+-/
+def stateToResidual (s : AttrState) (ty : CedarType) (self : Residual) : Residual :=
+  match s with
+  | .value v => .val v ty
+  | .absent  => .error ty
+  | .partialRecord r =>
+    match ty with
+    | .record rty => someOrSelf ((PartialRecord.asValues? r rty).map Value.record) ty self
+    | _           => self
+  | .present
+  | .unknown => self
+
 def varₚ (req : PartialRequest) (var : Var) (ty : CedarType) : Residual :=
   match var with
   | .principal => varₒ req.principal.asEntityUID
   | .resource  => varₒ req.resource.asEntityUID
   | .action    => varₒ req.action
-  | .context   => varₒ (req.context.map (.record ·))
+  | .context   => stateToResidual (.partialRecord req.context) ty (.var var ty)
 where
   varₒ := (someOrSelf · ty (.var var ty))
 
@@ -101,13 +174,11 @@ def inₑ (uid₁ uid₂ : EntityUID) (es : PartialEntities) : Option Bool :=
 def inₛ (uid : EntityUID) (vs : Set Value) (es : PartialEntities): Option Bool := do
   (← vs.toList.mapM (Except.toOption ∘ Value.asEntityUID)).ternaryAny (inₑ uid · es)
 
-def hasTag (uid : EntityUID) (tag : String) (es : PartialEntities) : Option Bool :=
-  (es.tags uid).map (Map.contains · tag)
+def hasTag (env : TypeEnv) (uid : EntityUID) (tag : String) (es : PartialEntities) : Option Bool :=
+  (entityTag env es uid tag).decideExists?
 
-def getTag (uid : EntityUID) (tag : String) (es : PartialEntities) (ty : CedarType) : Residual :=
-  match es.tags uid with
-  | .some tags => someOrError (tags.find? tag) ty
-  | .none => .binaryApp .getTag uid tag ty
+def getTag (env : TypeEnv) (uid : EntityUID) (tag : String) (es : PartialEntities) (ty : CedarType) : Residual :=
+  stateToResidual (entityTag env es uid tag) ty (.binaryApp .getTag uid tag ty)
 
 /- Given a unary operation applied to a non-value residuals, reduce it to a value if possible -/
 def tryDecideResidual₂ (env : TypeEnv) (op₂ : BinaryOp) (r₁ r₂ : Residual) : Option Value :=
@@ -161,20 +232,13 @@ def apply₂ (env : TypeEnv) (op₂ : BinaryOp) (r₁ r₂ : Residual) (es : Par
     | .mem, .prim (.entityUID uid₁), .set vs =>
       someOrSelf (inₛ uid₁ vs es) ty self
     | .hasTag, .prim (.entityUID uid₁), .prim (.string tag) =>
-      someOrSelf (hasTag uid₁ tag es) ty self
+      someOrSelf (hasTag env uid₁ tag es) ty self
     | .getTag, .prim (.entityUID uid₁), .prim (.string tag) =>
-      getTag uid₁ tag es ty
+      getTag env uid₁ tag es ty
     | _, _, _ => .error ty
   | _, _ => self
   where
   self := .binaryApp op₂ r₁ r₂ ty
-
-
-def attrsOf (r : Residual) (lookup : EntityUID → Option (Map Attr Value)) : Option (Map Attr Value) :=
-  match r with
-  | .val (.record m) _              => .some m
-  | .val (.prim (.entityUID uid)) _ => lookup uid
-  | _                               => none
 
 /- Given a `has` expression applied to a non-value residuals, reduce it to a value if possible -/
 def tryDecideHasResidual (env : TypeEnv) (r : Residual) (a : Attr) : Option Value :=
@@ -190,54 +254,64 @@ def tryDecideHasResidual (env : TypeEnv) (r : Residual) (a : Attr) : Option Valu
     | _ => .none
   else .none
 
-def hasAttr (env : TypeEnv) (r : Residual) (a : Attr) (es : PartialEntities) (ty : CedarType) : Residual :=
-  match r with
-  | .error _ => .error ty
-  | _ =>
+/--
+Decide `r has a` from the schema or from what is known about attribute `a` of `r`.
+-/
+def decideHasAttr (env : TypeEnv) (req : PartialRequest) (r : Residual) (a : Attr)
+  (es : PartialEntities) : Option Bool :=
   match tryDecideHasResidual env r a with
-  | .some v => .val v ty
-  | .none =>
-  match attrsOf r es.attrs with
-  | .some m => m.contains a
-  | .none   => .hasAttr r a ty
+  | .some _ => .some false
+  | .none   => (attrStateAt env req es r a).decideExists?
 
-
-def extHasAttr (env : TypeEnv) (r : Residual) (a : Attr) (as : List Attr)
+def hasAttr (env : TypeEnv) (req : PartialRequest) (r : Residual) (a : Attr)
   (es : PartialEntities) (ty : CedarType) : Residual :=
   match r with
   | .error _ => .error ty
   | _ =>
-    match attrsOf r es.attrs with
-    | .some m => extHasAttr.loop env m (a :: as) es ty
-    | .none   => extHasAttr.tryDecide env r a as ty
-where
-  tryDecide (env : TypeEnv) (r : Residual) (a : Attr) (as : List Attr) (ty : CedarType) : Residual :=
-    match tryDecideHasResidual env r a with
-    | .some v => .val v ty
-    | .none   => .extHasAttr r a as ty
-  loop (env : TypeEnv) (m : Map Attr Value) (attrs : List Attr) (es : PartialEntities)
-    (ty : CedarType) : Residual :=
-    match attrs with
-    | []     => true
-    | [a]    => m.contains a
-    | a :: rest =>
-      match m.find? a with
-      | .none => false
-      | .some next =>
-        match attrsOf (.val next ty) es.attrs with
-        | .some m' => loop env m' rest es ty
-        | .none    => match next with
-          | .prim (.entityUID uid) =>
-            tryDecide env (.val next (.entity uid.ty)) rest.head! rest.tail ty
-          | _ => .error ty
+  match decideHasAttr env req r a es with
+  | .some b => .val b ty
+  | .none   => .hasAttr r a ty
 
-def getAttr (r : Residual) (a : Attr) (es : PartialEntities) (ty : CedarType) : Residual :=
+/-- The declared type of attribute `a` of a value of type `ty`, if any -/
+def attrTypeOf (env : TypeEnv) (ty : CedarType) (a : Attr) : Option CedarType :=
+  match ty with
+  | .record rty => (rty.find? a).map Qualified.getType
+  | .entity ety =>
+    ((env.ets.attrs? ety).map RecordType.liftBoolTypes).bind λ rty =>
+      (rty.find? a).map Qualified.getType
+  | _ => .none
+
+/--
+`r has a.b.c` behaves like `r has a && r.a has b && r.a.b has c`, so decide each
+`has` as `hasAttr` does, and stop at the first step that is `false` or undecided.
+-/
+def extHasAttr (env : TypeEnv) (req : PartialRequest) (r : Residual) (a : Attr) (as : List Attr)
+  (es : PartialEntities) (ty : CedarType) : Residual :=
   match r with
   | .error _ => .error ty
-  | _ =>
-    match attrsOf r es.attrs with
-    | .some m => someOrError (m.find? a) ty
-    | .none   => .getAttr r a ty
+  | _ => extHasAttr.loop env req r a as es ty
+where
+  loop (env : TypeEnv) (req : PartialRequest) (r : Residual) (a : Attr) (as : List Attr)
+    (es : PartialEntities) (ty : CedarType) : Residual :=
+    match decideHasAttr env req r a es with
+    | .some false => .val false ty
+    | .none       => .extHasAttr r a as ty
+    | .some true  =>
+      match as with
+      -- The last attribute is only checked for membership, never dereferenced.
+      | []      => .val true ty
+      | b :: bs =>
+        match attrTypeOf env r.typeOf a with
+        | .none     => .extHasAttr r a as ty
+        | .some aty =>
+          loop env req (stateToResidual (attrStateAt env req es r a) aty (.getAttr r a aty))
+            b bs es ty
+
+def getAttr (env : TypeEnv) (req : PartialRequest) (r : Residual) (a : Attr)
+  (es : PartialEntities) (ty : CedarType) : Residual :=
+  match r with
+  | .error _ => .error ty
+  | _ => stateToResidual (attrStateAt env req es r a) ty (.getAttr r a ty)
 
 def set (rs : List Residual) (ty : CedarType) : Residual :=
   match rs.mapM Residual.asValue with
@@ -274,11 +348,11 @@ def evaluate
   | .binaryApp op₂ x₁ x₂ ty =>
     apply₂ env op₂ (evaluate env x₁ req es) (evaluate env x₂ req es) es ty
   | .hasAttr x₁ a ty =>
-    hasAttr env (evaluate env x₁ req es) a es ty
+    hasAttr env req (evaluate env x₁ req es) a es ty
   | .extHasAttr x₁ a as ty =>
-    extHasAttr env (evaluate env x₁ req es) a as es ty
+    extHasAttr env req (evaluate env x₁ req es) a as es ty
   | .getAttr x₁ a ty =>
-    getAttr (evaluate env x₁ req es) a es ty
+    getAttr env req (evaluate env x₁ req es) a es ty
   | .set xs ty =>
     set (xs.map₁ (λ ⟨x₁, _⟩ => evaluate env x₁ req es)) ty
   | .record axs ty =>
@@ -323,7 +397,7 @@ def evaluatePolicy (schema : Schema)
           checkEntities schema p.toExpr|>.mapError .invalidPolicy
           let expr := substituteAction env.reqty.action p.toExpr
           let (te, _) ← (typeOf expr ∅ env).mapError Error.invalidPolicy
-          .ok (evaluate env te.liftBoolTypes.toResidual req es)
+          .ok (evaluate env te.liftBoolTypes.toResidual (req.close env) (es.close env.ets))
       else .error .invalidRequestOrEntities
     | .error _ => .error .invalidEnvironment
 

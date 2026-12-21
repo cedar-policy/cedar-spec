@@ -17,6 +17,7 @@
 import Cedar.Spec.Expr
 import Cedar.Spec.Request
 import Cedar.Spec.Value
+import Cedar.TPE.Value
 import Cedar.Validation.RequestEntityValidator
 import Cedar.Validation.EnvironmentValidator
 import Cedar.Validation.TypedExpr
@@ -41,16 +42,17 @@ structure PartialRequest where
   resource  : PartialEntityUID
   -- We don't need type annotation here because the value of `context` can only
   -- be accessed via evaluating a `TypedExpr`, which allows us to obtain a
-  -- (typed) `Residual`
-  context   : Option (Map Attr Value)
+  -- (typed) `Residual`. A context about which nothing is known is an empty open record.
+  context   : PartialRecord
 deriving Inhabited
 
 
--- We don't need type annotations here following the rationale above
+-- We don't need type annotations here following the rationale above.
+-- Attributes or tags about which nothing is known are an empty open record.
 structure PartialEntityData where
-  attrs     : Option (Map Attr Value)
+  attrs     : PartialRecord
   ancestors : Option (Set EntityUID)
-  tags      : Option (Map Attr Value)
+  tags      : PartialRecord
 deriving Inhabited
 
 abbrev MaybeEntityData := Option EntityData
@@ -68,19 +70,65 @@ abbrev SlicedEntities := Map EntityUID MaybeEntityData
 
 
 
-def PartialEntities.get (es : PartialEntities) (uid : EntityUID) (f : PartialEntityData → Option α) : Option α :=
-  (es.find? uid).bind f
+def PartialEntities.ancestors (es : PartialEntities) (uid : EntityUID) : Option (Set EntityUID) :=
+  (es.find? uid).bind PartialEntityData.ancestors
 
-def PartialEntities.ancestors (es : PartialEntities) (uid : EntityUID) : Option (Set EntityUID) := es.get uid PartialEntityData.ancestors
-
-def PartialEntities.tags (es : PartialEntities) (uid : EntityUID) : Option (Map Tag Value) := es.get uid PartialEntityData.tags
-
-def PartialEntities.attrs (es : PartialEntities) (uid : EntityUID) : Option (Map Tag Value) := es.get uid PartialEntityData.attrs
+def PartialEntities.tags (es : PartialEntities) (uid : EntityUID) : Option PartialRecord := (es.find? uid).map PartialEntityData.tags
 
 
 
 def partialIsValid {α} (o : Option α) (f : α → Bool) : Bool :=
   (o.map f).getD true
+
+mutual
+
+/--
+Is `r` a valid record of type `rty`
+-/
+def partialRecordIsValid (schema : Schema) (r : PartialRecord) (rty : RecordType) : Bool :=
+  -- In a closed record an unlisted attribute is absent, and a required attribute can't be absent,
+  -- so a closed record must list every required attribute.
+  (!r.closed || rty.toList.all λ (k, qty) => !qty.isRequired || r.attrs.contains k) &&
+  r.attrs.toList.attach₂.all λ x =>
+    match rty.find? x.val.fst with
+    -- Stating anything about an undeclared attribute is most likely a mistake, so reject it.
+    | .none => false
+    | .some qty =>
+      match x.val.snd with
+      | .absent => !qty.isRequired
+      | _ =>
+        have : sizeOf x.val.snd < sizeOf r := by
+          have h := x.property
+          rcases r with ⟨⟨_⟩, _⟩
+          simp only [Map.toList_mk_id, Map.mk.sizeOf_spec, PartialRecord.mk.sizeOf_spec] at *
+          omega
+        attrStateIsValidAt schema x.val.snd qty.getType
+termination_by sizeOf r
+
+/--
+Is this a valid attribute with type `ty`.
+-/
+def attrStateIsValidAt (schema : Schema) (s : AttrState) (ty : CedarType) : Bool :=
+  match s with
+  | .value v => instanceOfType v ty schema
+  | .partialRecord r =>
+    match ty with
+    | .record rty => partialRecordIsValid schema r rty
+    | _           => false
+  | .present
+  | .absent
+  | .unknown => true
+termination_by sizeOf s
+
+end
+
+/--
+Any tag may be stated if the schema declares a tag type, and none otherwise.
+-/
+def partialTagsAreValid (schema : Schema) (tags : PartialRecord) (tty? : Option CedarType) : Bool :=
+  match tty? with
+  | .some tty => tags.attrs.toList.all λ (_, s) => attrStateIsValidAt schema s tty
+  | .none => tags.attrs.toList.isEmpty
 
 def requestIsValid (env : TypeEnv) (req : PartialRequest) : Bool :=
   (partialIsValid req.principal.asEntityUID λ principal =>
@@ -88,8 +136,7 @@ def requestIsValid (env : TypeEnv) (req : PartialRequest) : Bool :=
   req.action == env.reqty.action &&
   (partialIsValid req.resource.asEntityUID λ resource =>
     instanceOfEntityType resource env.reqty.resource env.schema) &&
-  (partialIsValid req.context λ m =>
-    instanceOfType (.record m) (.record env.reqty.context) env.schema)
+  partialRecordIsValid env.schema req.context env.reqty.context
 
 def validatePartialRequest (schema : Schema) (req : PartialRequest) : Except RequestValidationError TypeEnv :=
   match schema.environment? req.principal.ty req.resource.ty req.action with
@@ -106,8 +153,8 @@ where
     match schema.acts.find? uid with
     | .some actionEntry =>
       (partialIsValid entityData.ancestors (actionEntry.ancestors == ·)) &&
-      (partialIsValid entityData.attrs (instanceOfType · (.record Map.empty) schema)) &&
-      (partialIsValid entityData.tags (· == Map.empty))
+      entityData.attrs.attrs.toList.isEmpty &&
+      entityData.tags.attrs.toList.isEmpty
     | .none             => false
   entityIsValid p :=
     let (uid, entityData) := p
@@ -119,17 +166,40 @@ where
         ancestors.all (λ ancestor =>
         entry.ancestors.contains ancestor.ty &&
         instanceOfEntityType ancestor ancestor.ty schema)) &&
-      (partialIsValid attrs (instanceOfType · (.record entry.attrs) schema)) &&
-      (partialIsValid tags λ tags =>
-        match entry.tags? with
-        | .some tty => tags.values.all (instanceOfType · tty schema)
-        | .none     => tags == Map.empty)
+      partialRecordIsValid schema attrs entry.attrs &&
+      partialTagsAreValid schema tags entry.tags?
     | .none => actionEntityIsValid uid entityData
   instanceOfActionSchema p :=
     let (uid, _) := p
     match es.find? uid with
     | .some entry₁ => actionEntityIsValid uid entry₁
     | _            => true
+
+/--
+Apply the schema to the context. `evaluatePolicy` and `isValidAndConsistent` apply the schema right
+after validating their inputs, so the evaluator and the consistency check only ever see closed
+inputs.
+-/
+def PartialRequest.close (req : PartialRequest) (env : TypeEnv) : PartialRequest :=
+  { req with context := req.context.close env.reqty.context }
+
+def PartialEntityData.close (d : PartialEntityData) (entry : EntitySchemaEntry) : PartialEntityData :=
+  { d with
+    attrs := d.attrs.close entry.attrs
+    -- The schema declares no tag keys, so only the records in tag values are closed, and the set
+    -- of tags stays open or closed as it was.
+    tags  := match entry.tags? with
+      | .some tty => { d.tags with attrs := d.tags.attrs.mapOnValues (AttrState.close · tty) }
+      | .none     => d.tags }
+
+/--
+Apply the schema to every entity. Actions are not in the entity schema, so they stay as they are.
+-/
+def PartialEntities.close (es : PartialEntities) (ets : EntitySchema) : PartialEntities :=
+  Map.mk (es.toList.map λ (uid, d) =>
+    (uid, match ets.find? uid.ty with
+      | .some entry => d.close entry
+      | .none       => d))
 
 /-- Every known component of `req₂` agrees with `req₁`. -/
 def requestIsConsistent (req₁ : Request) (req₂ : PartialRequest) : Bool :=
@@ -140,16 +210,16 @@ def requestIsConsistent (req₁ : Request) (req₂ : PartialRequest) : Bool :=
   partialIsValid p₂.asEntityUID (· = p₁) &&
   a₁ = a₂ &&
   partialIsValid r₂.asEntityUID (· = r₁) &&
-  partialIsValid c₂ (· = c₁)
+  (AttrState.partialRecord c₂).consistentWith (.some (.record c₁))
 
 /-- Every entity of `es₂` is in `es₁`, and every known component of it agrees with `es₁`. -/
 def entitiesIsConsistent (es₁ : Entities) (es₂ : PartialEntities) : Bool :=
   es₂.toList.all λ (a₂, e₂) => match es₁.find? a₂ with
     | .some e₁ =>
       let ⟨attrs₁, ancestors₁, tags₁⟩ := e₁
-      partialIsValid e₂.attrs (· = attrs₁) &&
+      e₂.attrs.consistentWith attrs₁ &&
       partialIsValid e₂.ancestors (· = ancestors₁) &&
-      partialIsValid e₂.tags (· = tags₁)
+      e₂.tags.consistentWith tags₁
     | .none => false
 
 inductive ConcretizationError
@@ -168,7 +238,8 @@ where
   then
     .error .typeError
   else
-    if requestIsConsistent req₁ req₂
+    -- Check the closed inputs, since those are what TPE evaluated.
+    if requestIsConsistent req₁ (req₂.close env)
     then
       .ok ()
     else
@@ -178,7 +249,7 @@ where
     then
       .error .typeError
     else
-      if entitiesIsConsistent es₁ es₂ then
+      if entitiesIsConsistent es₁ (es₂.close env.ets) then
         .ok ()
       else
         .error .entitiesDoNotMatch
@@ -199,47 +270,47 @@ open Cedar.Spec
 open Cedar.Validation
 open Cedar.TPE
 
-def Request.asPartialRequest (req : Request) : PartialRequest :=
+def Request.asPartialRequest (req : Request) (ctxTy : RecordType) : PartialRequest :=
   { principal := { ty := req.principal.ty, id := .some req.principal.eid }
   , action    := req.action
   , resource  := { ty := req.resource.ty, id := .some req.resource.eid }
-  , context   := req.context }
+  , context   := PartialRecord.ofConcrete req.context ctxTy }
 
 open Cedar.TPE
 
-def EntityData.asPartial (data : EntityData) : PartialEntityData :=
-  { attrs := (.some data.attrs)
+def EntityData.asPartial (data : EntityData) (rty : RecordType) (tty? : Option CedarType) :
+  PartialEntityData :=
+  { attrs := PartialRecord.ofConcrete data.attrs rty
   , ancestors := (.some data.ancestors)
-  , tags := (.some data.tags)}
-
-def Entities.asPartial (entities: Entities) : PartialEntities :=
-  entities.mapOnValues EntityData.asPartial
-
+  , tags := PartialRecord.ofConcreteTags data.tags tty? }
 
 end Cedar.Spec
 
 
 namespace Cedar.TPE
 open Cedar.Data
+open Cedar.Spec
+open Cedar.Validation
 
-/-- subtle: a missing entity bahaves the same way as a concrete entity
-with empty attrs, ancestors, and tags.
-This is because
-1. Cedar doesn't have a way to check for a presence of a particular entity id in the database.
-2. Each of the cedar operations behave the same way when encountering a missing entity compared to a empty one.
+def attrsOrEmpty (ets : EntitySchema) (ety : EntityType) : RecordType :=
+  (ets.attrs? ety).getD Map.empty
 
-This is a necessary condition for the soundness of batched entity loading.
+/--
+A partial store that states exactly what the concrete store `entities` states. It is only used in
+proofs, so it ignores the schema.
 -/
-def MaybeEntityData.asPartial :
-  MaybeEntityData → PartialEntityData
-| none =>
-  { attrs :=  (.some Map.empty)
-  , ancestors := (.some Set.empty)
-  , tags := (.some Map.empty)}
-| some d =>
-  d.asPartial
+def Entities.asPartial (entities : Entities) : PartialEntities :=
+  Map.mk (entities.toList.map λ (uid, data) => (uid, data.asPartial Map.empty .none))
 
-def EntitiesWithMissing.asPartial (store: SlicedEntities) : PartialEntities :=
-  store.mapOnValues MaybeEntityData.asPartial
+/--
+Convert the entities returned by a batched loader into partial data.
+
+An entity the store lacks (`none`) is omitted rather than given empty attributes, since every
+entry in the partial store is taken to exist.
+-/
+def SlicedEntities.asPartial (ets : EntitySchema) (store : SlicedEntities) : PartialEntities :=
+  Map.mk (store.toList.filterMap λ (uid, data?) =>
+    data?.map λ data =>
+      (uid, data.asPartial (attrsOrEmpty ets uid.ty) ((ets.find? uid.ty).bind EntitySchemaEntry.tags?)))
 
 end Cedar.TPE

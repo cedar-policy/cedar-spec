@@ -55,7 +55,7 @@ theorem partial_evaluate_policy_is_sound
   evaluatePolicy schema policy preq pes = .ok residual →
   schema.environment? preq.principal.ty preq.resource.ty preq.action = .some env →
   InstanceOfWellFormedEnvironment req es env →
-  RequestAndEntitiesRefine req es preq pes →
+  RequestAndEntitiesRefine req es (preq.close env) (pes.close env.ets) →
   (Spec.evaluate policy.toExpr req es).toOption = (Residual.evaluate residual req es).toOption
 := by
   intro h₁ h_schema_env h₄ h₃

@@ -60,14 +60,94 @@ def toPartialEntityUID (p : PartialEntityUID) : TPE.PartialEntityUID :=
 
 end PartialEntityUID
 
+/-! ### AttrState -/
+
+inductive AttrStateKind where
+  | value | partialRecord | present | absent | unknown
+deriving Inhabited
+
+namespace AttrStateKind
+
+def fromInt : Int → Except String AttrStateKind
+  | 0 => .ok .value
+  | 1 => .ok .partialRecord
+  | 2 => .ok .present
+  | 3 => .ok .absent
+  | 4 => .ok .unknown
+  | n => .error s!"Field {n} does not exist in AttrState.Kind"
+
+instance : ProtoEnum AttrStateKind := { fromInt := fromInt }
+
+end AttrStateKind
+
+structure AttrState where
+  kind       : AttrStateKind := .value
+  value      : Option Expr := none
+  fieldNames : Array String := #[]
+  fields     : Array AttrState := #[]
+  closed     : Bool := false
+
+instance : Inhabited AttrState where
+  default := {}
+
+namespace AttrState
+
+def merge (x y : AttrState) : AttrState :=
+  { kind       := y.kind
+    value      := y.value.orElse (λ _ => x.value)
+    fieldNames := x.fieldNames ++ y.fieldNames
+    fields     := x.fields ++ y.fields
+    closed     := y.closed || x.closed }
+
+partial def parseField (t : Proto.Tag) : BParsec (MergeFn AttrState) := do
+  have : Message AttrState := ⟨parseField, merge⟩
+  match t.fieldNum with
+  | 1 =>
+    let x : AttrStateKind ← Field.guardedParse t
+    pureMergeFn (λ s => { s with kind := x })
+  | 2 =>
+    let x : Expr ← Field.guardedParse t
+    pureMergeFn (λ s => { s with value := some x })
+  | 3 => parseRepeatedFieldElement t (·.fieldNames) (update fieldNames)
+  | 4 => parseRepeatedFieldElement t (·.fields) (update fields)
+  | 5 =>
+    let x : Bool ← Field.guardedParse t
+    pureMergeFn (λ s => { s with closed := x })
+  | _ =>
+    t.wireType.skip
+    pure ignore
+
+instance : Message AttrState := ⟨parseField, merge⟩
+
+partial def toAttrState (s : AttrState) : Except String TPE.AttrState :=
+  match s.kind with
+  | .value => do
+    let some v := s.value | .error "AttrState: missing `value`"
+    .ok (.value (← Spec.Value.exprToValue v))
+  | .partialRecord => do
+    if s.fieldNames.size != s.fields.size then
+      .error "AttrState: `field_names` and `fields` differ in length"
+    let fields ← s.fields.mapM toAttrState
+    .ok (.partialRecord ⟨Data.mapOfArray (s.fieldNames.zip fields), s.closed⟩)
+  | .present => .ok .present
+  | .absent  => .ok .absent
+  | .unknown => .ok .unknown
+
+end AttrState
+
+private def toPartialRecord (m : Proto.Map String AttrState) (closed : Bool) :
+  Except String TPE.PartialRecord := do
+  let pairs ← m.mapM fun (k, v) => do .ok (k, ← v.toAttrState)
+  .ok ⟨Data.mapOfArray pairs, closed⟩
+
 /-! ### PartialRequest -/
 
 structure PartialRequest where
   principal : PartialEntityUID
   action : EntityUID
   resource : PartialEntityUID
-  context : Proto.Map String Expr := default
-  hasContext : Bool := false
+  context : Proto.Map String AttrState := default
+  contextClosed : Bool := false
 deriving Inhabited
 
 namespace PartialRequest
@@ -79,7 +159,7 @@ instance : Message PartialRequest where
     | 2 => parseFieldElement t action (update action)
     | 3 => parseFieldElement t resource (update resource)
     | 4 => parseFieldElement t context (update context)
-    | 5 => parseFieldElement t hasContext (update hasContext)
+    | 5 => parseFieldElement t contextClosed (update contextClosed)
     | _ => let _ ← t.wireType.skip ; pure ignore
 
   merge x y := {
@@ -87,14 +167,11 @@ instance : Message PartialRequest where
     action     := Field.merge x.action     y.action
     resource   := Field.merge x.resource   y.resource
     context    := Field.merge x.context    y.context
-    hasContext  := Field.merge x.hasContext  y.hasContext
+    contextClosed := Field.merge x.contextClosed y.contextClosed
   }
 
 def toPartialRequest (p : PartialRequest) : Except String TPE.PartialRequest := do
-  let context ← if p.hasContext then do
-      let pairs ← p.context.mapM fun (k, v) => do .ok (k, ← Spec.Value.exprToValue v)
-      .ok (some (Data.mapOfArray pairs))
-    else .ok none
+  let context ← toPartialRecord p.context p.contextClosed
   .ok {
     principal := p.principal.toPartialEntityUID
     action    := p.action
@@ -108,12 +185,12 @@ end PartialRequest
 
 structure PartialEntity where
   uid : EntityUID
-  attrs : Proto.Map String Expr := default
+  attrs : Proto.Map String AttrState := default
   ancestors : Repeated EntityUID := default
-  tags : Proto.Map String Expr := default
-  hasAttrs : Bool := false
+  tags : Proto.Map String AttrState := default
   hasAncestors : Bool := false
-  hasTags : Bool := false
+  attrsClosed : Bool := false
+  tagsClosed : Bool := false
 deriving Inhabited
 
 namespace PartialEntity
@@ -125,9 +202,9 @@ instance : Message PartialEntity where
     | 2 => parseFieldElement t attrs (update attrs)
     | 3 => parseFieldElement t ancestors (update ancestors)
     | 4 => parseFieldElement t tags (update tags)
-    | 5 => parseFieldElement t hasAttrs (update hasAttrs)
+    | 5 => parseFieldElement t attrsClosed (update attrsClosed)
     | 6 => parseFieldElement t hasAncestors (update hasAncestors)
-    | 7 => parseFieldElement t hasTags (update hasTags)
+    | 7 => parseFieldElement t tagsClosed (update tagsClosed)
     | _ => let _ ← t.wireType.skip ; pure ignore
 
   merge x y := {
@@ -135,9 +212,9 @@ instance : Message PartialEntity where
     attrs        := Field.merge x.attrs        y.attrs
     ancestors    := Field.merge x.ancestors    y.ancestors
     tags         := Field.merge x.tags         y.tags
-    hasAttrs     := Field.merge x.hasAttrs     y.hasAttrs
     hasAncestors := Field.merge x.hasAncestors y.hasAncestors
-    hasTags      := Field.merge x.hasTags      y.hasTags
+    attrsClosed  := Field.merge x.attrsClosed  y.attrsClosed
+    tagsClosed   := Field.merge x.tagsClosed   y.tagsClosed
   }
 
 end PartialEntity
@@ -161,17 +238,11 @@ instance : Message PartialEntities where
 
   merge := (· ++ ·)
 
-private def convertMap (has : Bool) (m : Proto.Map String Expr) : Except String (Option (Data.Map Attr Value)) :=
-  if has then do
-    let pairs ← m.mapM fun (k, v) => do .ok (k, ← Spec.Value.exprToValue v)
-    .ok (some (Data.mapOfArray pairs))
-  else .ok none
-
 def toPartialEntities (e : PartialEntities) : Except String TPE.PartialEntities := do
   let pairs ← e.entities.mapM fun pe => do
-    let attrs ← convertMap pe.hasAttrs pe.attrs
+    let attrs ← toPartialRecord pe.attrs pe.attrsClosed
     let ancestors := if pe.hasAncestors then some (Data.setOfArray pe.ancestors) else none
-    let tags ← convertMap pe.hasTags pe.tags
+    let tags ← toPartialRecord pe.tags pe.tagsClosed
     .ok (pe.uid, TPE.PartialEntityData.mk attrs ancestors tags)
   .ok (Data.mapOfArray pairs)
 
@@ -189,7 +260,7 @@ def PartialRequest.merge (x y : PartialRequest) : PartialRequest := {
   principal := { ty := Proto.Field.merge x.principal.ty y.principal.ty, id := y.principal.id <|> x.principal.id }
   action    := Proto.Field.merge x.action y.action
   resource  := { ty := Proto.Field.merge x.resource.ty y.resource.ty, id := y.resource.id <|> x.resource.id }
-  context   := y.context <|> x.context
+  context   := y.context
 }
 
 instance : Proto.Field PartialRequest :=

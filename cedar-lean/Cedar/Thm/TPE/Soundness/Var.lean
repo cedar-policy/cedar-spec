@@ -26,6 +26,7 @@ import Cedar.Thm.WellTyped
 import Cedar.Thm.Data.Control
 
 import Cedar.Thm.TPE.Soundness.Basic
+import Cedar.Thm.TPE.State
 
 namespace Cedar.Thm
 
@@ -54,13 +55,15 @@ theorem partial_evaluate_is_sound_var
 {pes : PartialEntities}
 {v : Var}
 {ty : CedarType}
+(h₂ : InstanceOfWellFormedEnvironment req es env)
+(hwt : Residual.WellTyped env (Residual.var v ty))
 (h₄ : RequestAndEntitiesRefine req es preq pes) :
   Except.toOption ((Residual.var v ty).evaluate req es) =
   Except.toOption ((TPE.evaluate env (Residual.var v ty) preq pes).evaluate req es)
 := by
   simp [TPE.evaluate, varₚ]
   split <;>
-  simp [varₚ.varₒ, someOrSelf]
+  try simp only [varₚ.varₒ, someOrSelf]
   case _ =>
     split
     case _ heq =>
@@ -95,18 +98,8 @@ theorem partial_evaluate_is_sound_var
     rcases h₄ with ⟨⟨_, ⟨h₄, _⟩⟩, _⟩
     rw [h₄]
   case _ =>
-    split
-    case _ heq =>
-      simp at heq
-      rcases heq with ⟨_, heq₁, heq₂⟩
-      subst heq₂
-      simp [Residual.evaluate]
-      simp [RequestAndEntitiesRefine, RequestRefines] at h₄
-      rcases h₄ with ⟨⟨_, ⟨_, ⟨_, ⟨h₄, _, _⟩⟩⟩⟩, _⟩
-      simp only [heq₁, PartialIsValid.some_inv] at h₄
-      subst h₄
-      rfl
-    case _ =>
-      simp only [Residual.evaluate]
+    simp only [RequestAndEntitiesRefine, RequestRefines] at h₄
+    exact (stateToResidual_sound h₂
+      (by simpa only [Residual.evaluate, Except.toOption] using h₄.1.2.2.2.1) hwt rfl).symm
 
 end Cedar.Thm

@@ -47,21 +47,15 @@ theorem partial_eval_well_typed_hasAttr {env : TypeEnv} {expr : Residual} {attr 
   PEWellTyped env (Residual.hasAttr expr attr ty) (TPE.evaluate env (Residual.hasAttr expr attr ty) preq pes) req preq es pes
 := by
   intros h_expr_wt h_wf h_ref h_wt
-  simp only [TPE.evaluate, TPE.hasAttr, TPE.attrsOf]
+  simp only [TPE.evaluate, TPE.hasAttr]
   split
   case h_1 =>
     apply Residual.WellTyped.error
   case h_2 r₁ h₁ =>
     split
-    case h_1 hdec =>
-      have ⟨_, hb⟩ := try_decide_has_residual_is_bool hdec
-      subst hb
+    case h_1 =>
       cases h_wt <;> exact well_typed_bool
     case h_2 =>
-    split
-    case h_1 x m h₂ =>
-      exact well_typed_bool
-    case h_2 x h₂ =>
       cases h_wt
       case hasAttr_entity ety  h₅ h₆ =>
         apply Residual.WellTyped.hasAttr_entity

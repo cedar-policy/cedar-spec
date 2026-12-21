@@ -20,7 +20,7 @@
 #![no_main]
 use cedar_drt_inner::{abac::FuzzTargetInput, fuzz_target};
 use cedar_policy::{
-    PartialEntityUid, PartialRequest, PartialRequestCreationError, Request, Schema,
+    PartialContext, PartialEntityUid, PartialRequest, PartialRequestCreationError, Request, Schema,
 };
 use std::convert::TryFrom;
 
@@ -47,7 +47,8 @@ fuzz_target!(|input: FuzzTargetInput<true>| {
             PartialEntityUid::from_concrete(principal.clone()),
             action.clone(),
             PartialEntityUid::from_concrete(resource.clone()),
-            Some(context.clone()),
+            PartialContext::from_concrete(context, action, &schema)
+                .expect("a concrete context has no unknowns"),
             &schema,
         ) {
             Ok(partial) => partial,

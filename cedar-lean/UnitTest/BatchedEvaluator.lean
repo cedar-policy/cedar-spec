@@ -69,6 +69,20 @@ def testBatchedEvaluatorEquivalence (name : String) (expr : Expr) (req : Request
       .error s!"Type error: {repr e}"
   ⟩
 
+/-- Batched evaluation reaches no value, e.g. for an entity the loader reports as absent. -/
+def testBatchedEvaluatorNoDecision (name : String) (expr : Expr) (req : Request) (loader : EntityLoader) : TestCase IO :=
+  test name ⟨λ _ =>
+    match typeOf expr ∅ type_env with
+    | .ok (typedExpr, _) =>
+      let batchedResult := batchedEvaluate type_env typedExpr req loader 10
+      match batchedResult.asValue with
+      | .none => .ok (.ok ())
+      | .some v =>
+        .error s!"expected batched evaluation to reach no decision, but got {repr v}"
+    | .error e =>
+      .error s!"Type error: {repr e}"
+  ⟩
+
 -- Translate the first Rust test: test_simple_entity_manifest
 -- Policy: permit(principal, action, resource) when { principal.name == "John" }
 
@@ -121,14 +135,12 @@ def tests :=
       testRequest
       testEntities
       testLoader,
-    -- handling has on entity that isn't there
-    testBatchedEvaluatorEquivalence
-      "missing entity has attribute"
+    testBatchedEvaluatorNoDecision
+      "missing entity has attribute - no decision"
       (.and (hasTag oliver delayed_friend_string) (
         (.getAttr
           (getTag oliver delayed_friend_string) "isAdmin")))
       testRequest
-      testEntities
       testLoader
   ]
 
