@@ -117,7 +117,7 @@ but we don't need to prove anything about it for soundness.
 -/
 public def checkEntities (schema : Schema) : Expr → Except TypeError Unit
   | .lit (.entityUID uid) =>
-    if schema.ets.isValidEntityUID uid || schema.acts.contains uid
+    if schema.isValidEntityUID uid
     then .ok ()
     else .error (.unknownEntity uid.ty)
   | .unaryApp (.is ety) x₁ =>

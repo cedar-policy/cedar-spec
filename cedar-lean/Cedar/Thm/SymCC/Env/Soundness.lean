@@ -1158,7 +1158,8 @@ private theorem env_symbolize?_wf_vars
     InstanceOfType Γ (Value.prim (Prim.entityUID env.request.action)) (CedarType.entity Γ.reqty.action.ty)
   := by
     constructor
-    simp only [InstanceOfEntityType, hinst_action, true_and]
+    simp only [InstanceOfEntityType, Schema.isValidEntityUID, TypeEnv.schema_ets, TypeEnv.schema_acts,
+      Bool.or_eq_true, hinst_action, true_and]
     apply Or.inr
     exact hcontains_action
   simp only [Env.symbolize?, Request.symbolize?]

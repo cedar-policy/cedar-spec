@@ -51,6 +51,7 @@ theorem well_typed_implies_wf_type
       constructor
     rename_i hwt_uid
     simp only [EntityType.WellFormed, ActionSchema.IsActionEntityType]
+    simp only [Schema.isValidEntityUID, TypeEnv.schema_ets, TypeEnv.schema_acts, Bool.or_eq_true] at hwt_uid
     rcases hwt_uid with hets | hacts
     · exact Or.inl (EntitySchema.isValidEntityUID_implies_contains hets)
     · rename_i uid

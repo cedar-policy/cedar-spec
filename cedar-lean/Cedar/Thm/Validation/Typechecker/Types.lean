@@ -47,7 +47,7 @@ def InstanceOfBoolType : Bool → BoolType → Prop
   | _, _            => False
 
 def InstanceOfEntityType (e : EntityUID) (ety: EntityType) (env : TypeEnv) : Prop :=
-  ety = e.ty ∧ EntityUID.WellFormed env e
+  ety = e.ty ∧ env.schema.isValidEntityUID e
 
 def InstanceOfExtType : Ext → ExtType → Prop
   | .decimal _, .decimal => True
@@ -419,7 +419,8 @@ theorem entity_type_is_inhabited {env : TypeEnv} {ety : EntityType}
       cases entry with
       | standard entry =>
         exists (EntityUID.mk ety default)
-        simp only [InstanceOfEntityType, EntityUID.WellFormed, true_and]
+        simp only [InstanceOfEntityType, Schema.isValidEntityUID, TypeEnv.schema_ets, TypeEnv.schema_acts,
+          Bool.or_eq_true, true_and]
         apply Or.inl
         simp [
           EntitySchema.isValidEntityUID,
@@ -430,7 +431,8 @@ theorem entity_type_is_inhabited {env : TypeEnv} {ety : EntityType}
         have ⟨_, hnon_empty⟩ := hwf_entry
         have ⟨eid, heid⟩ := (Set.non_empty_iff_exists eids).mp hnon_empty
         exists (EntityUID.mk ety eid)
-        simp only [InstanceOfEntityType, EntityUID.WellFormed, true_and]
+        simp only [InstanceOfEntityType, Schema.isValidEntityUID, TypeEnv.schema_ets, TypeEnv.schema_acts,
+          Bool.or_eq_true, true_and]
         apply Or.inl
         simp [
           EntitySchema.isValidEntityUID,
@@ -443,7 +445,8 @@ theorem entity_type_is_inhabited {env : TypeEnv} {ety : EntityType}
   case inr hwf_acts =>
     have ⟨act, hwf_act, hty_act⟩ := hwf_acts
     exists act
-    simp only [InstanceOfEntityType, hty_act, true_and]
+    simp only [InstanceOfEntityType, Schema.isValidEntityUID, TypeEnv.schema_ets, TypeEnv.schema_acts,
+      Bool.or_eq_true, hty_act, true_and]
     apply Or.inr
     exact hwf_act
 
