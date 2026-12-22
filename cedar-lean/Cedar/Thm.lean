@@ -31,6 +31,7 @@ import Cedar.Thm.Api
 import Cedar.Thm.Api.JsonInterface
 import Cedar.Thm.Api.Membership
 import Cedar.Thm.Api.PolicyText
+import Cedar.Thm.Api.Invariance
 import Cedar.Thm.Api.Reachability
 import Cedar.Thm.Frontend
 import Cedar.Thm.Frontend.Validation
