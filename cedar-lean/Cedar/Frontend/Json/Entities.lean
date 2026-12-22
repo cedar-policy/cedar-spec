@@ -40,6 +40,13 @@ basename `Action`, must have only action parents; Rust checks this even without 
 rejects a cyclic one. `Cedar.Api.Entities.fromEntities?` does the same, and
 `parseClosedEntities` is the composition of the two.
 
+Difference from Rust: a key of an entity object other than `uid`, `attrs`, `parents` and `tags` is
+ignored by both, but `Entities::from_json_str` skips its value without reading it (`serde`'s
+`IgnoredAny`), so Rust accepts a number outside the range of an `f64` (`1e999`) or a `\u` escape of
+a lone surrogate there, and Lean rejects them (`prepareText`). The JSON interface of Rust
+(`is_authorized_json_str`) reads the entities through `JsonValueWithNoDuplicateKeys`, which checks
+the whole value, so it rejects them as Lean does.
+
 Not modeled:
 - Parsing against a Cedar schema (implicit `__entity`/`__extn` escapes,
   action entities added from the schema).

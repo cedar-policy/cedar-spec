@@ -211,6 +211,12 @@ fn uses_serde_seq_form(json: &str) -> bool {
 ///   `Value` has no unknowns, so Lean rejects the call with the category `extension`.
 /// - Lean rejects a duplicate key in any object. Rust rejects them in the fields it
 ///   reads, but not inside the values of fields it ignores (such as `"extra"`).
+/// - Lean rejects a number that is out of the range of an `f64` and a `\u` escape of a lone
+///   surrogate wherever they are in the text. `Entities::from_json_str` skips the value of an
+///   unknown key of an entity object (`serde::de::IgnoredAny`) without checking either. The
+///   JSON interface (`is_authorized_json_str`) reads the entities through
+///   `JsonValueWithNoDuplicateKeys`, which checks them, so Lean agrees with Rust there. This
+///   is detected as: Rust accepts, and the text is not valid for `serde_json::Value`.
 /// - Rust reads entities and uids from JSON arrays, see `uses_serde_seq_form`.
 fn known_difference(
     json: &str,
@@ -227,6 +233,12 @@ fn known_difference(
             if msg.starts_with("json:") && msg.contains("duplicate object key") =>
         {
             Some("Lean rejects every duplicate key; Rust ignores duplicates in fields it ignores")
+        }
+        (Ok(_), ValidationResponse::Error(msg))
+            if msg.starts_with("json:")
+                && serde_json::from_str::<serde_json::Value>(json).is_err() =>
+        {
+            Some("Rust does not check numbers and \\u escapes in the unknown keys of an entity; Lean does")
         }
         (Ok(_), ValidationResponse::Error(msg))
             if msg.starts_with("shape:") && uses_serde_seq_form(json) =>
