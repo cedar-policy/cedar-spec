@@ -31,8 +31,8 @@ for the case where no Cedar schema is available.
 The parser has three layers:
 1. `prepareText` and `Lean.Json.parse` for JSON syntax. `prepareText` makes up for what `Lean.Json`
    does not check, as `serde_json` does (lone surrogates, numbers that are floats or out of range).
-   `Lean.Json.parse` rejects duplicate keys in an object, as Rust does for the keys it reads
-   (`MapPreventDuplicates`).
+   `Lean.Json.parse` rejects duplicate keys in an object, as Rust does when it reads an object
+   through `MapPreventDuplicates` or `JsonValueWithNoDuplicateKeys` (see the differences below).
 2. Decoding of the JSON shape, including the `__entity` and `__extn` escapes. The
    escape detection follows `From<RawCedarValueJson> for CedarValueJson`, including the
    cases where a malformed escape is read as an ordinary record. Rust's `Entity::validate`
