@@ -75,7 +75,7 @@ public theorem satisfied_principalInPolicy_iff
   · intro h
     simp only [principalInPolicy, Spec.Policy.toExpr, Spec.PrincipalScope.toExpr,
       Spec.ActionScope.toExpr, Spec.ResourceScope.toExpr, Spec.Scope.toExpr, Spec.Var.inEntityUID,
-      Spec.Condition.toExpr, Spec.Conditions.toExpr, List.reverse_nil, evaluate, Spec.Result.as,
+      Spec.Conditions.toExpr, List.reverse_nil, evaluate, Spec.Result.as,
       Coe.coe, Spec.Value.asBool, bind, Except.bind] at h ⊢
     simp only [h]
     rfl

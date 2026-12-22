@@ -174,11 +174,11 @@ public theorem evaluate_mem_trans (es : Spec.Entities) (req : Spec.Request) (x y
               | entityUID uc =>
                 simp only [Except.ok.injEq, Spec.Value.prim.injEq, Spec.Prim.bool.injEq] at h1 h2 ⊢
                 exact inₑ_trans es ua ub uc ht h1 h2
-              | _ => simp only [Spec.apply₂] at h2; contradiction
+              | _ => simp only at h2; contradiction
             | set vs =>
               exact inₛ_trans es ua ub vs ht (by simpa only [Except.ok.injEq, Spec.Value.prim.injEq,
                 Spec.Prim.bool.injEq] using h1) h2
-            | _ => simp only [Spec.apply₂] at h2; contradiction
+            | _ => simp only at h2; contradiction
           | _ => simp only [Spec.apply₂] at h1; contradiction
         | _ => simp only [Spec.apply₂] at h1; contradiction
       | _ => simp only [Spec.apply₂] at h2; contradiction
