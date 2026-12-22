@@ -214,13 +214,15 @@ pub fn write_uid(u: &mut Unstructured<'_>, ty: &str, id: &str, out: &mut String)
 /// Writes a document whose entities form a hierarchy built to hit the closure computation: chains
 /// up to 80 long, wide fan-out, self loops, cycles of several lengths, parents that are not
 /// entities of the document, entities listed twice, and action entities with action and
-/// non-action parents. Entity uids are drawn from a small pool so that the same uid is used as an
+/// non-action parents. If `DRT_LARGE` is set, the pool has 100 to 300 uids. Entity uids are drawn from a small pool so that the same uid is used as an
 /// entity and as a parent. Returns the pool, as the pairs of type and id that were drawn.
 pub fn write_hierarchy(
     u: &mut Unstructured<'_>,
     out: &mut String,
 ) -> arbitrary::Result<Vec<(&'static str, String)>> {
-    let pool_size = if u.ratio(1, 8)? { u.int_in_range(1..=80)? } else { u.int_in_range(1..=8)? };
+    let pool_size = if std::env::var_os("DRT_LARGE").is_some() {
+        u.int_in_range(100..=300)?
+    } else if u.ratio(1, 8)? { u.int_in_range(1..=80)? } else { u.int_in_range(1..=8)? };
     let pool: Vec<(&str, String)> = (0..pool_size)
         .map(|i| -> arbitrary::Result<(&str, String)> {
             let id = if pool_size > 18 || u.ratio(1, 2)? {
