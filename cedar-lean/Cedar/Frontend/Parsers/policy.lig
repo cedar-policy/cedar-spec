@@ -304,10 +304,13 @@ ref_init_comma_tail :: List RefInit
 ref_init :: RefInit
   | field=any_ident COLON value=literal         { RefInit.mk field value }
 
+-- A literal of 2^64 or more is saturated to `UInt64.MAX` instead of wrapped around. Rust rejects
+-- such a literal in its lexer, and the translation to the AST rejects every literal above
+-- `Int64.MAX + 1`, so the policy text is rejected on both sides.
 literal :: Literal
   | TRUE                                        { .liTrue }
   | FALSE                                       { .liFalse }
-  | number=NUMBER                               { .liNum number.toUInt64 }
+  | number=NUMBER                               { .liNum (UInt64.ofNat (min number 18446744073709551615)) }
   | value=str_lit                               { .liStr (match value with | .string s => s) }
 str_lit :: Str
   | value=STRINGLIT                             { .string value }

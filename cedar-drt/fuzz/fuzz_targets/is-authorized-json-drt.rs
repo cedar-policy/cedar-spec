@@ -412,11 +412,143 @@ fn write_corner_call(u: &mut Unstructured<'_>, out: &mut String) -> arbitrary::R
     Ok(())
 }
 
+/// Pieces of policy text for the text mode: the effect, scopes, annotations, whitespace and
+/// comments, conditions, and lexical corner cases (reserved words, escapes, non-ASCII text).
+const TEXT_EFFECTS: &[&str] = &["permit", "forbid", "permit ", "Permit", "permit\n", "/*c*/permit", "permit//c\n"];
+const TEXT_SCOPES: &[&str] = &[
+    "(principal, action, resource)",
+    "( principal , action , resource )",
+    "(principal == User::\"a\", action == Action::\"view\", resource == User::\"a\")",
+    "(principal in Group::\"g\", action in [Action::\"view\", Action::\"all\"], resource)",
+    "(principal is User, action, resource is User in Group::\"g\")",
+    "(principal is N::User, action, resource)",
+    "(principal is User in N::Group::\"\\u{e9}\", action, resource)",
+    "(principal == N::Action::\"a\", action == N::Action::\"a\", resource)",
+    "(principal, action == Action::\"a\\\"b\", resource)",
+    "(principal == User::\"\\u{1F600}\", action, resource)",
+    "(principal == User::\"\\0\", action, resource)",
+    "(principal == User::\"\\*\", action, resource)",
+    "(principal == __cedar::User::\"a\", action, resource)",
+    "(principal == if::\"a\", action, resource)",
+    "(principal, action in Action::\"all\", resource) ",
+    "(principal == ?principal, action, resource)",
+    "(principal, action, resource == ?resource)",
+    "(principal, action)",
+    "(principal, action, resource, context)",
+    "(action, principal, resource)",
+    "(principal in [Group::\"g\"], action, resource)",
+    "(principal is in, action, resource)",
+    "(principal, action is Action, resource)",
+];
+const TEXT_ANNOTATIONS: &[&str] = &[
+    "@id(\"x\") ",
+    "@id(\"x\") @id(\"y\") ",
+    "@a(\"1\") @b ",
+    "@a(\"\\u{e9}\") ",
+    "@permit(\"p\") ",
+    "@if(\"p\") ",
+    "@id(1) ",
+    "@ id(\"x\") ",
+    "@__cedar(\"x\") ",
+    "@(\"x\") ",
+    "@a(\"1\") @a(\"2\") ",
+    "// c\n@id(\"z\")\n",
+    "@id(\"\") ",
+];
+const TEXT_CONDITIONS: &[&str] = &[
+    " when { true }",
+    " unless { false }",
+    " when { true } when { true }",
+    " when { true } unless { true }",
+    " when { principal.if == 1 }",
+    " when { principal has if }",
+    " when { principal[\"if\"] == 1 }",
+    " when { context.principal == 1 }",
+    " when { context[\"a b\"] == 1 }",
+    " when { \"a\\u{0}\" == \"a\\0\" }",
+    " when { \"\\x41\" == \"A\" }",
+    " when { \"\\u{110000}\" == \"\" }",
+    " when { \"\\u{D800}\" == \"\" }",
+    " when { \"\\u{0000000e9}\" == \"\u{e9}\" }",
+    " when { \"a\" like \"\\*\" }",
+    " when { \"a\" like \"**a*\" }",
+    " when { \"a\" like \"\\u{2a}\" }",
+    " when { 1 == 1 /* c */ && // d\n true }",
+    " when { -9223372036854775808 == 1 }",
+    " when { 9223372036854775808 == 1 }",
+    " when { - 9223372036854775808 == 1 }",
+    " when { --1 == 1 }",
+    " when { !!true }",
+    " when { 1 < 2 < 3 }",
+    " when { 1 == 1 == true }",
+    " when { true && false || true }",
+    " when { principal in principal in principal }",
+    " when { {a: 1}.a == 1 && {\"a\": 1}.a == 1 }",
+    " when { [1][0] == 1 }",
+    " when { principal is User in Group::\"g\" }",
+    " when { principal is if }",
+    " when { principal is User::A }",
+    " when { ip(\"1.2.3.4\") == ip(\"1.2.3.4\") }",
+    " when { ip(\"1.2.3.4\").isIpv4 }",
+    " when { ip.isIpv4() }",
+    " when { principal.contains(1) }",
+    " when { 1.isEmpty() }",
+    " when { datetime(\"2024-01-01T00:00:00.001+0100\") < datetime(\"2024-01-02\") }",
+    " when { decimal(\"1.\") == decimal(\"1.0\") }",
+    " when { unknown(\"x\") }",
+    " when { ?principal == principal }",
+    " when { }",
+    " when { true",
+    " when true",
+    " when { Action::\"a\" in Action::\"a\" }",
+    " when { User::\"a\" == User::\"a\\u{300}\" }",
+    " when { User::\"a\".foo }",
+    " when { context.x == \"\\u{e9}\" }",
+    " when { principal == resource }",
+];
+const TEXT_TAILS: &[&str] = &[";", ";\n", "; ", ";;", "", " ;", ";//c", ";/*", ";\u{e9}", "\u{0}"];
+
+/// Writes a call whose policy text is assembled from lexical and syntactic corner cases: comments,
+/// annotations (repeated, with escapes, named like keywords), scopes with qualified names,
+/// escapes and slots, conditions with number limits and chained operators, and a missing or
+/// doubled semicolon. The entities are a small hierarchy. Used for all inputs if
+/// `DRT_TEXT_ONLY` is set.
+fn write_text_call(u: &mut Unstructured<'_>, out: &mut String) -> arbitrary::Result<()> {
+    let mut text = String::new();
+    for _ in 0..u.int_in_range(1..=8)? {
+        if u.ratio(1, 2)? {
+            text.push_str(u.choose(TEXT_ANNOTATIONS)?);
+        }
+        text.push_str(u.choose(TEXT_EFFECTS)?);
+        text.push_str(u.choose(TEXT_SCOPES)?);
+        for _ in 0..u.int_in_range(0..=2)? {
+            text.push_str(u.choose(TEXT_CONDITIONS)?);
+        }
+        text.push_str(u.choose(TEXT_TAILS)?);
+        text.push_str(u.choose(&["\n", " ", "", "\r\n", "\n// c\n", "\n/* c */\n"])?);
+    }
+    let text = if u.ratio(1, 8)? { mutate(u, text)? } else { text };
+    let string = serde_json::Value::String(text).to_string();
+    let static_policies = match u.int_in_range(0..=2)? {
+        0 => string,
+        1 => format!("{{\"p\":{string}}}"),
+        _ => format!("{{\"p\":{string},\"q\":{string}}}"),
+    };
+    out.push_str(&format!(
+        "{{\"principal\":{{\"type\":\"User\",\"id\":\"a\"}},\"action\":{{\"type\":\"Action\",\"id\":\"view\"}},\"resource\":{{\"type\":\"User\",\"id\":\"a\"}},\"context\":{{\"x\":\"\\u00e9\"}},\"entities\":[{{\"uid\":{{\"type\":\"User\",\"id\":\"a\"}},\"attrs\":{{\"a\":1}},\"parents\":[{{\"type\":\"Group\",\"id\":\"g\"}}]}},{{\"uid\":{{\"type\":\"Action\",\"id\":\"view\"}},\"attrs\":{{}},\"parents\":[{{\"type\":\"Action\",\"id\":\"all\"}}]}}],\"policies\":{{\"staticPolicies\":{static_policies}}}}}"
+    ));
+    Ok(())
+}
+
 impl<'a> Arbitrary<'a> for FuzzTargetInput {
     fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
         let mut json = String::new();
         if std::env::var_os("DRT_HIERARCHY_ONLY").is_some() || u.ratio(1, 3)? {
             write_hierarchy_call(u, &mut json)?;
+            return Ok(Self { json });
+        }
+        if std::env::var_os("DRT_TEXT_ONLY").is_some() || u.ratio(1, 8)? {
+            write_text_call(u, &mut json)?;
             return Ok(Self { json });
         }
         if std::env::var_os("DRT_CORNER_ONLY").is_some() || u.ratio(1, 6)? {
