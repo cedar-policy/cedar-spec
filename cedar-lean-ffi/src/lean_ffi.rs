@@ -1291,8 +1291,8 @@ impl CedarLeanFfi {
         Ok(self.parse_entities_json_timed(json)?.take_result())
     }
 
-    /// Calls the lean backend to run the `isAuthorized` function of the JSON API on `json`,
-    /// an `AuthorizationCall`. Returns the response of the authorizer, or
+    /// Calls the lean backend to run `Cedar.Api.JsonInterface.isAuthorized` on `json`, the
+    /// document of the JSON interface. Returns the response of the authorizer, or
     /// `FfiError::LeanBackendError("<category>: <message>")` where the category is `malformed`,
     /// `failure` or `unsupported`.
     pub fn is_authorized_json_timed(

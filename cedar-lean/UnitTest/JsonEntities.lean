@@ -62,6 +62,9 @@ def testsForAccept :=
   suite "parseEntities accepts"
   [
     testKind "empty array" "[]" "ok",
+    testKind "action with an action parent"
+      "[{\"uid\":{\"type\":\"N::Action\",\"id\":\"a\"},\"attrs\":{},\"parents\":[{\"type\":\"M::Action\",\"id\":\"b\"}]}]"
+      "ok",
     testKind "implicit uid" (withAttrs "{}") "ok",
     testKind "explicit __entity uid"
       "[{\"uid\":{\"__entity\":{\"type\":\"A\",\"id\":\"x\"}},\"attrs\":{},\"parents\":[]}]" "ok",
@@ -107,6 +110,9 @@ def testsForReject :=
   suite "parseEntities rejects"
   [
     testKind "not JSON" "[" "json",
+    testKind "action with a non-action parent"
+      "[{\"uid\":{\"type\":\"N::Action\",\"id\":\"a\"},\"attrs\":{},\"parents\":[{\"type\":\"N::Group\",\"id\":\"g\"}]}]"
+      "shape",
     testKind "trailing comma" "[{},]" "json",
     testKind "duplicate attribute key" (withAttrs "{\"a\": 1, \"a\": 2}") "json",
     testKind "not an array" "{}" "shape",

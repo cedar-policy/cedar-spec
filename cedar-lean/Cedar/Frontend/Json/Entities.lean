@@ -31,7 +31,8 @@ this file shares with the parser of requests.
 
 The top-level document is an array of objects with the keys `uid`, `attrs` and `parents`
 (required) and `tags` (default `{}`). Other keys are ignored, as in Rust. Two entities with
-the same uid are rejected (the `duplicate` error category).
+the same uid are rejected (the `duplicate` error category). An action entity, whose type has the
+basename `Action`, must have only action parents; Rust checks this even without a schema.
 
 `entitiesOfJson` and `parseEntities` take `ancestors` to be exactly the set of `parents`. Rust's
 `Entities::from_json_value` also computes the transitive closure of the parent relation and
@@ -74,6 +75,10 @@ def decodeEntity (j : Json) : ParseResult (EntityUID × EntityData) :=
       | some (.arr ps) => ps.toList.mapM decodeUid
       | some _ => .error (.shape "`parents` must be an array")
       | none => .error (.shape "entity is missing `parents`")
+    -- an action entity (whose type has the basename `Action`) can only have action parents
+    if uid.ty.id == "Action" then
+      if let some p := parents.find? (·.ty.id != "Action") then
+        throw (.shape s!"action {uid} has a non-action parent {p}")
     let tags ← match field? kvl "tags" with
       | some t => decodeAttrs "tags" t
       | none => .ok Map.empty

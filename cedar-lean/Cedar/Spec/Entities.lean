@@ -37,6 +37,22 @@ public structure EntityData where
 
 public abbrev Entities := Map EntityUID EntityData
 
+/-- A store is *acyclic* when no entity is in its own `ancestors`. -/
+@[expose]
+public def Entities.Acyclic (es : Entities) : Prop :=
+  ∀ uid d, es.find? uid = .some d → uid ∉ d.ancestors
+
+/-- A store is *transitive* when the `ancestors` of every ancestor of an entity that is in the store
+are ancestors of the entity. The evaluator reads `ancestors` as stored (`Cedar.Spec.inₑ`), so `e in g`
+holds for every `g` reachable from `e` through `ancestors` only in a transitive store. -/
+@[expose]
+public def Entities.Transitive (es : Entities) : Prop :=
+  ∀ uid₁ d₁ uid₂ d₂,
+    es.find? uid₁ = .some d₁ →
+    es.find? uid₂ = .some d₂ →
+    uid₂ ∈ d₁.ancestors →
+    d₂.ancestors ⊆ d₁.ancestors
+
 @[expose]
 public def Entities.ancestors (es : Entities) (uid : EntityUID) : Result (Set EntityUID) := do
   let d ← es.findOrErr uid .entityDoesNotExist

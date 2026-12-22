@@ -24,12 +24,10 @@ public import Cedar.Api.PolicySet
 /-!
 # The authorizer of the API
 
-`Cedar.Api.isAuthorized` corresponds to `cedar_policy::Authorizer::is_authorized`. It takes a
-request, a policy set and entities, in this order, and returns a response. The policy set and the
-entities are the types of this API: the entities are transitively closed and acyclic, and the policy
-ids are distinct. The functions that load these inputs from a format (the JSON loaders in
-`Cedar.Frontend.Json`, and the text parsers) return values of these types, so every call reaches the
-authorizer with inputs that Rust could have built.
+`Cedar.Api.isAuthorized` takes a request, a policy set and an entity store, in this order, and
+returns the response of `Cedar.Spec.isAuthorized` on the request, the list of policies and the store.
+Its arguments have the types of this API, so the authorizer is only applied to entity stores that
+are transitively closed and acyclic, and to lists of policies with distinct ids.
 
 `Cedar.Api.isAuthorized` and `Cedar.Spec.isAuthorized` are different functions with different
 argument orders. Code that refers to both writes the qualified names `Api.isAuthorized` and

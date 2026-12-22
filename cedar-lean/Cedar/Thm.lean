@@ -28,6 +28,7 @@ import Cedar.Thm.TPE
 import Cedar.Thm.BatchedEvaluator
 import Cedar.Thm.WellTypedVerification
 import Cedar.Thm.Api
+import Cedar.Thm.Api.JsonInterface
 import Cedar.Thm.Frontend
 import Cedar.Thm.Frontend.Validation
 import Cedar.Thm.Frontend.Authorizer

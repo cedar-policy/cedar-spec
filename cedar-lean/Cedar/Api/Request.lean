@@ -23,13 +23,11 @@ public import Cedar.Frontend.Json.Request
 /-!
 # Requests and contexts of the API
 
-`Cedar.Api.Request` corresponds to `cedar_policy::Request` and `Cedar.Api.Context` to
-`cedar_policy::Context`. Without a schema, `Request::new` does not validate, and a request is a
-principal, an action, a resource and a context.
-
-`Context.fromJsonStr?` corresponds to `Context::from_json_str` without a schema. Rust has no function
-that reads a whole request from JSON. `Request.fromJsonStr?` reads the document of `cedar-testing`'s
-`JsonRequest` (see `Cedar/Frontend/Json/Request.lean`).
+A `Request` is a principal, an action, a resource and a context, and a `Context` is the record of
+the attributes of the context, as in `Cedar.Spec`. Without a schema, a request has no invariant
+beyond its type. `Context.fromJsonStr?` reads a context from the JSON text of an object, and
+`Request.fromJsonStr?` reads a request from the JSON object described in
+`Cedar/Frontend/Json/Request.lean`.
 -/
 
 namespace Cedar.Api

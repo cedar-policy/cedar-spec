@@ -22,14 +22,11 @@ public import Cedar.Frontend.PolicyText
 /-!
 # Policy sets of the API
 
-`Cedar.Api.PolicySet` corresponds to `cedar_policy::PolicySet`. Rust rejects a policy that has the
-id of a policy already in the set (`PolicySet::add` returns `PolicySetError::AlreadyDefined`), so the
-ids of the policies of a `PolicySet` are pairwise distinct. `Cedar.Spec.Policies` is a list, and the
-authorizer collects the ids of the policies in sets, so two policies that share an id would be
-indistinguishable in a response. This file defines the type of the lists of policies with distinct
-ids.
-
-Templates and template links are not modeled: a `PolicySet` holds static policies.
+We define a `PolicySet` as a list of static policies whose ids are pairwise distinct.
+`Cedar.Spec.Policies` is a list, and the authorizer collects the ids of the determining and of the
+erroring policies in sets. Two policies that share an id cannot be told apart in a response, so the
+frontend rejects a list in which two policies share an id. Templates and template links are not
+modeled.
 -/
 
 namespace Cedar.Api
@@ -39,11 +36,11 @@ public structure PolicySet where
   toSpec : Spec.Policies
   uniqueIds : (toSpec.map Spec.Policy.id).Nodup
 
-/-- Corresponds to `PolicySet::from_policies`. Returns `none` if two policies have the same id. -/
+/-- Returns the list as a `PolicySet`, or `none` if two policies have the same id. -/
 public def PolicySet.fromPolicies? (ps : Spec.Policies) : Option PolicySet :=
   if h : (ps.map Spec.Policy.id).Nodup then some ⟨ps, h⟩ else none
 
-/-- Corresponds to `PolicySet::from_str`. Reads the text of a list of static policies with
+/-- Reads the text of a list of static policies with
 `Cedar.Frontend.parsePolicies?`, and numbers them `policy0`, `policy1`, ... with
 `Cedar.Frontend.namePolicies`. Returns `none` if the text does not parse and translate. The ids are
 distinct, so the set is always built. -/

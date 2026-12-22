@@ -16,7 +16,7 @@
 
 //! Differential test of the `isAuthorized` function of the JSON API, without a schema: Rust's
 //! `cedar_policy::ffi::is_authorized_json_str` against Lean's
-//! `Cedar.Frontend.Json.isAuthorizedJson`.
+//! `Cedar.Api.JsonInterface.isAuthorized`.
 //!
 //! Both sides take the text of an `AuthorizationCall`. Rust has three outcomes: a
 //! `serde_json::Error` (the text is not an `AuthorizationCall`), an `AuthorizationAnswer::Failure`,
@@ -24,7 +24,7 @@
 //! `failure`, and to a response. When both sides succeed, the decision, the ids of the determining
 //! policies and the ids of the policies with an error must be equal. Lean does not specify the error
 //! messages. Lean rejects with `unsupported` what its specification leaves out (see
-//! `Cedar/Frontend/Json/Call.lean`), and the target does not compare those calls.
+//! `Cedar/Frontend/Json/IsAuthorizedInput.lean`), and the target does not compare those calls.
 //!
 //! Most inputs are a well-formed call built from the generated hierarchy, policy and requests of
 //! the ABAC fuzz targets, in which each field is sometimes dropped, replaced by arbitrary JSON, or

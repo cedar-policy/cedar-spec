@@ -23,14 +23,10 @@ public import Cedar.Frontend.Json.Entities
 /-!
 # Entity uids and entities of the API
 
-`Cedar.Api.EntityUid` corresponds to `cedar_policy::EntityUid`, and `Cedar.Api.Entity` to
-`cedar_policy::Entity`: a uid with its attributes, its parents and its tags. A set of entities with
-the invariants of Rust's `Entities` is `Cedar.Api.Entities`.
-
-The functions `fromJsonStr?` read the JSON text of the value with the frontend loaders, without a
-schema. Rust has `EntityUid::from_json` and `Entity::from_json_str`, and the functions here take the
-text where Rust takes a `serde_json::Value`. Rust reads the parents of an entity as given, so the
-`ancestors` of an `Entity` are its parents, and the closure is computed by `Entities.fromEntities?`.
+An `EntityUid` is an entity uid, `Type::"id"`. An `Entity` is an entity before it is added to a
+store: its uid, attributes, parents and tags. The `ancestors` of an `Entity` are its parents. A store
+whose ancestors are closed is built by `Entities.fromEntities?`. The functions `fromJsonStr?` read the
+JSON text of a value, without a schema, with the frontend parsers.
 -/
 
 namespace Cedar.Api
@@ -43,13 +39,12 @@ public structure Entity where
   uid : EntityUid
   data : Spec.EntityData
 
-/-- Corresponds to `EntityUid::from_json`. Reads a JSON string containing `{"type", "id"}` or
+/-- Reads a JSON string containing `{"type", "id"}` or
 `{"__entity": {"type", "id"}}` with `Cedar.Frontend.Json.parseUid`. -/
 public def EntityUid.fromJsonStr? (json : String) : Except Frontend.Json.JsonError EntityUid :=
   Frontend.Json.parseUid json
 
-/-- Corresponds to `Entity::from_json_str` without a schema. Reads a JSON string containing an
-object with the keys `uid`, `attrs`, `parents` and optionally `tags`, with
+/-- Reads a JSON string containing an object, without a schema, with the keys `uid`, `attrs`, `parents` and optionally `tags`, with
 `Cedar.Frontend.Json.parseEntity`. -/
 public def Entity.fromJsonStr? (json : String) : Except Frontend.Json.JsonError Entity := do
   let (uid, data) ← Frontend.Json.parseEntity json

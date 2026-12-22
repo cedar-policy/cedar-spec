@@ -27,7 +27,8 @@ import Cedar.Thm.SymCC.Data.Basic
 
 The Cedar specification requires the entity hierarchy to be a DAG. This means
 that a legal `ancestor` relation on entities is the transitive closure of a DAG:
-it is (1) acyclic and (b) transitive.
+it is (1) acyclic and (2) transitive (`Cedar.Spec.Entities.Acyclic` and
+`Cedar.Spec.Entities.Transitive`, defined in `Cedar/Spec/Entities.lean`).
 
 This file formalizes the hierarchy requirements on the `ancestor` relation as
 extra constraints on well-formed `Entities`.  A set of `Entities` is _strongly
@@ -88,16 +89,6 @@ represented by a given symbolic environment `εnv`.
 namespace Cedar.Spec
 
 open Data
-
-public def Entities.Acyclic (es : Entities) : Prop :=
-  ∀ uid d, es.find? uid = .some d → uid ∉ d.ancestors
-
-public def Entities.Transitive (es : Entities) : Prop :=
-  ∀ uid₁ d₁ uid₂ d₂,
-    es.find? uid₁ = .some d₁ →
-    es.find? uid₂ = .some d₂ →
-    uid₂ ∈ d₁.ancestors →
-    d₂.ancestors ⊆ d₁.ancestors
 
 public def Entities.Hierarchical (es : Entities) : Prop :=
   es.Acyclic ∧ es.Transitive

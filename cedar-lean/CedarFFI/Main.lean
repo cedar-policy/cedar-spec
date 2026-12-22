@@ -216,15 +216,15 @@ private def asCompleteSchema (ps : PartialSchema) : Except String Schema :=
 /--
   `req`: the UTF-8 bytes of a JSON document (not a protobuf)
 
-  Runs `Cedar.Api.Ffi.isAuthorizedJsonStr` on the document, an `AuthorizationCall` of the Rust JSON API, and
+  Runs `Cedar.Api.JsonInterface.isAuthorized` on the document of the JSON interface, and
   returns a string containing JSON: `ok` with the response of the authorizer (as for
   `isAuthorized`), or `error` with `"<category>: <message>"`, where the categories are those of
-  `CallError.category`.
+  `InputError.category`.
 -/
 @[export isAuthorizedJson] unsafe def isAuthorizedJsonFFI (req : ByteArray) : String :=
   runFfiM do
     let some json := String.fromUTF8? req | throw "input is not valid UTF-8"
-    let t ← runAndTime (λ () => Cedar.Api.Ffi.isAuthorizedJsonStr json)
+    let t ← runAndTime (λ () => Cedar.Api.JsonInterface.isAuthorized json)
     match t.data with
     | .ok r => pure { t with data := r }
     | .error e => throw s!"{e.category}: {e.message}"

@@ -19,7 +19,7 @@ import Cedar.Api
 import Cedar.Spec
 import UnitTest.Run
 
-/-! Unit tests for `Cedar.Api.Ffi.isAuthorizedJsonStr` in `Cedar/Api/Ffi.lean`. -/
+/-! Unit tests for `Cedar.Api.JsonInterface.isAuthorized` in `Cedar/Api/JsonInterface.lean`. -/
 
 namespace UnitTest.JsonIsAuthorized
 
@@ -29,13 +29,13 @@ open Cedar.Frontend.Json
 
 /-- Summary of the result: `allow`/`deny` with the reasons and the erroring policies, or the
 category of the error. -/
-private def summary : CallResult Response → String
+private def summary : InputResult Response → String
   | .ok r =>
     s!"{if r.decision == .allow then "allow" else "deny"} {r.determiningPolicies.toList} {r.erroringPolicies.toList}"
   | .error e => e.category
 
 private def testCall (name : String) (input : String) (expected : String) : TestCase IO :=
-  test name ⟨λ _ => checkEq (summary (Cedar.Api.Ffi.isAuthorizedJsonStr input)) expected⟩
+  test name ⟨λ _ => checkEq (summary (Cedar.Api.JsonInterface.isAuthorized input)) expected⟩
 
 private def str (s : String) : String := (Lean.Json.str s).compress
 
