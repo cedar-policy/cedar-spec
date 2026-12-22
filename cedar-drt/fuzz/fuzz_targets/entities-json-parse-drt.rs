@@ -23,12 +23,14 @@
 //! vocabulary of the entity format (`uid`, `__entity`, `__extn`, ...) and from
 //! arbitrary strings, so that the fuzzer reaches the escape-detection code in both parsers.
 //!
-//! Only accept/reject is compared. Differences that are known and intended are
+//! When both sides accept, Lean also compares the closed entities (uids, attributes, tags and
+//! ancestors) with Rust's, which it reads through the protobuf conversion of `Entities`. Otherwise
+//! only accept/reject is compared. Differences that are known and intended are
 //! logged and ignored; see `known_difference`.
 #![no_main]
 
 use cedar_drt::logger::initialize_log;
-use cedar_drt_inner::fuzz_target;
+use cedar_drt_inner::{fuzz_target, json_text::write_hierarchy};
 use cedar_lean_ffi::{CedarLeanFfi, ValidationResponse};
 use cedar_policy::{Entities, entities_errors::EntitiesError};
 use libfuzzer_sys::arbitrary::{self, Arbitrary, Unstructured};
@@ -151,107 +153,6 @@ fn write_json(u: &mut Unstructured<'_>, depth: usize, out: &mut String) -> arbit
     Ok(())
 }
 
-/// Entity types of the hierarchy generator: with and without namespaces, with the basename
-/// `Action` (which Cedar treats as an action entity) and with the keyword-like names.
-const TYPES: &[&str] = &[
-    "User",
-    "Group",
-    "Action",
-    "N::Action",
-    "N::M::Action",
-    "N::User",
-    "Action::B",
-    "action",
-    "if::User",
-];
-
-/// Entity ids of the hierarchy generator, including escapes and non-ASCII characters.
-const IDS: &[&str] = &[
-    "a", "b", "c", "d", "", "A B", "a\"b", "a\\b", "a\nb", "\u{e9}", "e\u{301}", "\u{1F600}",
-    "\u{0}", "\u{7f}", "\u{200b}", "*", "::", "Action",
-];
-
-/// Writes the JSON of the uid `{"type":..,"id":..}`, sometimes in the `__entity` escape form.
-fn write_uid(u: &mut Unstructured<'_>, ty: &str, id: &str, out: &mut String) -> arbitrary::Result<()> {
-    let body = format!(
-        "{{\"type\":{},\"id\":{}}}",
-        serde_json::to_string(ty).unwrap(),
-        serde_json::to_string(id).unwrap()
-    );
-    if u.ratio(1, 4)? {
-        out.push_str(&format!("{{\"__entity\":{body}}}"));
-    } else {
-        out.push_str(&body);
-    }
-    Ok(())
-}
-
-/// Writes a document whose entities form a hierarchy built to hit the closure computation: chains
-/// up to 80 long, wide fan-out, self loops, cycles of several lengths, parents that are not
-/// entities of the document, entities listed twice, and action entities with action and
-/// non-action parents. Entity uids are drawn from a small pool so that the same uid is used as an
-/// entity and as a parent. If `DRT_HIERARCHY_ONLY` is set, the target uses only this generator.
-fn write_hierarchy(u: &mut Unstructured<'_>, out: &mut String) -> arbitrary::Result<()> {
-    let pool_size = if u.ratio(1, 8)? { u.int_in_range(1..=80)? } else { u.int_in_range(1..=8)? };
-    let pool: Vec<(&str, String)> = (0..pool_size)
-        .map(|i| -> arbitrary::Result<(&str, String)> {
-            let id = if pool_size > 18 || u.ratio(1, 2)? {
-                format!("e{i}")
-            } else {
-                (*u.choose(IDS)?).to_string()
-            };
-            Ok((*u.choose(TYPES)?, id))
-        })
-        .collect::<arbitrary::Result<_>>()?;
-    let mode = u.int_in_range(0..=4)?;
-    let n = if u.ratio(1, 8)? { pool.len() * 2 } else { pool.len() };
-    out.push('[');
-    for i in 0..n {
-        if i > 0 {
-            out.push(',');
-        }
-        // `entity` is the index of the pool uid of this entity; a few documents repeat one.
-        let entity = if i < pool.len() && !u.ratio(1, 32)? { i } else { u.int_in_range(0..=pool.len() - 1)? };
-        let parents: Vec<usize> = match mode {
-            // a chain, possibly closed into a cycle
-            0 => vec![(entity + 1) % pool.len()],
-            // a chain towards the head (no cycle)
-            1 => if entity + 1 < pool.len() { vec![entity + 1] } else { vec![] },
-            // a wide fan-out
-            2 => (entity + 1..pool.len()).collect(),
-            // arbitrary parents, self loops included
-            _ => (0..u.int_in_range(0..=4)?).map(|_| u.int_in_range(0..=pool.len() - 1)).collect::<arbitrary::Result<_>>()?,
-        };
-        out.push_str("{\"uid\":");
-        write_uid(u, pool[entity].0, &pool[entity].1, out)?;
-        out.push_str(",\"attrs\":");
-        match u.int_in_range(0..=7)? {
-            0 => out.push_str("{\"a\":{\"__extn\":{\"fn\":\"decimal\",\"arg\":\"1.5\"}}}"),
-            1 => out.push_str("{\"a\":{\"__entity\":{\"type\":\"User\",\"id\":\"a\"}},\"b\":[1,{\"c\":null}]}"),
-            _ => out.push_str("{}"),
-        }
-        out.push_str(",\"parents\":[");
-        for (j, p) in parents.iter().enumerate() {
-            if j > 0 {
-                out.push(',');
-            }
-            // Sometimes the parent is not in the pool.
-            if u.ratio(1, 16)? {
-                write_uid(u, "Ghost", "g", out)?;
-            } else {
-                write_uid(u, pool[*p].0, &pool[*p].1, out)?;
-            }
-        }
-        out.push(']');
-        if u.ratio(1, 24)? {
-            out.push_str(",\"tags\":{\"t\":1}");
-        }
-        out.push('}');
-    }
-    out.push(']');
-    Ok(())
-}
-
 impl<'a> Arbitrary<'a> for FuzzTargetInput {
     fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
         if std::env::var_os("DRT_HIERARCHY_ONLY").is_some() || u.ratio(1, 3)? {
@@ -348,7 +249,15 @@ fuzz_target!(|input: FuzzTargetInput| {
     let engine = CedarLeanFfi::new();
 
     let rust = Entities::from_json_str(&input.json, None);
-    let lean = match engine.parse_entities_json(&input.json) {
+    // When Rust accepts, Lean also compares the closed entities it reads with the ones Rust read
+    // (through protobuf, `parse_entities_json_eq`). A partial value has no protobuf counterpart
+    // in Lean, so those documents are only checked for accept/reject.
+    let lean = match match &rust {
+        Ok(entities) if !input.json.contains("unknown") => {
+            engine.parse_entities_json_eq(&input.json, entities)
+        }
+        _ => engine.parse_entities_json(&input.json),
+    } {
         Ok(r) => r,
         Err(e) => panic!("Lean entity parsing failed to run: {e}\nInput: {:?}", input.json),
     };

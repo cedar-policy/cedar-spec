@@ -36,10 +36,10 @@ use cedar_drt::logger::initialize_log;
 use cedar_drt_inner::{
     abac,
     fuzz_target,
-    json_text::{mutate, write_arbitrary_json},
+    json_text::{mutate, write_arbitrary_json, write_hierarchy},
 };
 use cedar_lean_ffi::{CedarLeanFfi, FfiError};
-use cedar_policy::{Decision, PolicyId, Request};
+use cedar_policy::{Decision, EntityUid, PolicyId, Request};
 use libfuzzer_sys::arbitrary::{self, Arbitrary, Unstructured};
 use log::{debug, info, warn};
 use std::collections::HashSet;
@@ -58,7 +58,7 @@ fn write_static_policies(
     out: &mut String,
 ) -> arbitrary::Result<()> {
     let string = serde_json::Value::String(text.to_string()).to_string();
-    match u.int_in_range(0..=15)? {
+    match u.int_in_range(0..=17)? {
         0 => out.push_str(&format!("[{string}]")),
         1 => out.push_str("[]"),
         2 => out.push_str("{\"p\":{\"effect\":\"permit\"}}"),
@@ -66,6 +66,18 @@ fn write_static_policies(
         4 => write_arbitrary_json(u, out)?,
         5 | 6 => out.push_str(&format!("{{\"p\":{string}}}")),
         7 => out.push_str(&format!("{{\"a\":{string},\"b\":{string}}}")),
+        8 => out.push_str(&format!("{{\"a\":{string},\"a\":{string}}}")),
+        9 => {
+            // many policies in the object form
+            out.push('{');
+            for i in 0..u.int_in_range(0..=24)? {
+                if i > 0 {
+                    out.push(',');
+                }
+                out.push_str(&format!("\"id{i}\":{string}"));
+            }
+            out.push('}');
+        }
         _ => out.push_str(&string),
     }
     Ok(())
@@ -197,9 +209,90 @@ fn write_call(
     Ok(())
 }
 
+/// Policy bodies for the hierarchy mode. `{p}`, `{a}` and `{r}` are replaced by entity uids of the
+/// generated hierarchy, and `{q}` by another one.
+const HIERARCHY_POLICIES: &[&str] = &[
+    "permit(principal in {p}, action, resource);",
+    "permit(principal, action in {a}, resource);",
+    "permit(principal, action in [{a}, {q}], resource);",
+    "permit(principal, action, resource in {r});",
+    "permit(principal == {p}, action == {a}, resource == {r});",
+    "permit(principal is User in {p}, action, resource);",
+    "permit(principal, action, resource) when { principal in resource };",
+    "permit(principal, action, resource) when { resource in principal };",
+    "forbid(principal, action, resource) when { action in principal };",
+    "forbid(principal, action, resource) unless { principal in {q} };",
+    "permit(principal, action, resource) when { principal in [{p}, {q}] };",
+    "permit(principal, action, resource) when { {p} in {q} && {q} in {r} };",
+    "permit(principal, action, resource) when { principal in resource && resource in {q} && !(principal in {q}) };",
+    "permit(principal, action, resource) when { principal is Group && principal in {q} };",
+    "permit(principal, action, resource) when { principal has a && principal.a == 1 };",
+    "permit(principal, action, resource) when { principal.a.b == 1 };",
+    "permit(principal, action, resource) when { principal.a == decimal(\"1.5\") };",
+    "permit(principal, action, resource) when { context has x && context.x in principal };",
+];
+
+/// Writes a call whose entities come from [`write_hierarchy`] (cycles of several lengths, chains,
+/// wide fan-out, action entities, parents that are not entities, one uid used as entity and as
+/// parent) and whose policies test membership (`in`) between uids of that hierarchy. The request
+/// and the policies use uids of the hierarchy. This mode is used for a third of the inputs, and
+/// for all of them if `DRT_HIERARCHY_ONLY` is set.
+fn write_hierarchy_call(u: &mut Unstructured<'_>, out: &mut String) -> arbitrary::Result<()> {
+    let mut entities = String::new();
+    let pool = write_hierarchy(u, &mut entities)?;
+    // The JSON object and the Cedar text of a pool element, or of a uid outside the hierarchy.
+    let pick = |u: &mut Unstructured<'_>| -> arbitrary::Result<(String, String)> {
+        let (ty, id) = if u.ratio(1, 16)? {
+            ("Ghost", "g".to_string())
+        } else {
+            let (ty, id) = u.choose(&pool)?;
+            (*ty, id.clone())
+        };
+        let json = serde_json::json!({"type": ty, "id": id});
+        let text = EntityUid::from_json(json.clone())
+            .map(|e| e.to_string())
+            .unwrap_or_else(|_| "User::\"a\"".to_string());
+        Ok((json.to_string(), text))
+    };
+    let (pj, pt) = pick(u)?;
+    let (aj, at) = pick(u)?;
+    let (rj, rt) = pick(u)?;
+    let (_, qt) = pick(u)?;
+    let mut text = String::new();
+    for _ in 0..u.int_in_range(1..=4)? {
+        text.push_str(
+            &u.choose(HIERARCHY_POLICIES)?
+                .replace("{p}", &pt)
+                .replace("{a}", &at)
+                .replace("{r}", &rt)
+                .replace("{q}", &qt),
+        );
+        text.push('\n');
+    }
+    let string = serde_json::Value::String(text).to_string();
+    let static_policies = if u.ratio(1, 2)? {
+        format!("{{\"p\":{string}}}")
+    } else {
+        string
+    };
+    let context = if u.ratio(1, 2)? {
+        format!("{{\"x\":{{\"type\":{},\"id\":{}}}}}", "\"User\"", "\"a\"")
+    } else {
+        "{}".to_string()
+    };
+    out.push_str(&format!(
+        "{{\"principal\":{pj},\"action\":{aj},\"resource\":{rj},\"context\":{context},\"entities\":{entities},\"policies\":{{\"staticPolicies\":{static_policies}}}}}"
+    ));
+    Ok(())
+}
+
 impl<'a> Arbitrary<'a> for FuzzTargetInput {
     fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
         let mut json = String::new();
+        if std::env::var_os("DRT_HIERARCHY_ONLY").is_some() || u.ratio(1, 3)? {
+            write_hierarchy_call(u, &mut json)?;
+            return Ok(Self { json });
+        }
         match u.int_in_range(0..=15)? {
             // the raw string, which libFuzzer mutates byte by byte
             0 => {

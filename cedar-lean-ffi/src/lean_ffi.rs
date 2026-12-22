@@ -234,6 +234,7 @@ unsafe extern "C" {
     fn parseRequestJson(req: *mut lean_object) -> *mut lean_object;
     fn parseRequestJsonEq(json: *mut lean_object, req: *mut lean_object) -> *mut lean_object;
     fn parseEntitiesJson(req: *mut lean_object) -> *mut lean_object;
+    fn parseEntitiesJsonEq(json: *mut lean_object, es: *mut lean_object) -> *mut lean_object;
     fn isAuthorizedJson(req: *mut lean_object) -> *mut lean_object;
     fn validateEntitiesPartialSchema(req: *mut lean_object) -> *mut lean_object;
     fn validateRequestPartialSchema(req: *mut lean_object) -> *mut lean_object;
@@ -1289,6 +1290,38 @@ impl CedarLeanFfi {
     }
     pub fn parse_entities_json(&self, json: &str) -> Result<ValidationResponse, FfiError> {
         Ok(self.parse_entities_json_timed(json)?.take_result())
+    }
+
+    /// Calls the lean backend to parse `json` as in `parse_entities_json` and to compare the
+    /// closed entities that Lean reads with `entities`, which Rust read from the same document.
+    /// The result is `Ok(())` if Lean accepts the document and reads the same entities,
+    /// `Error("<category>: <message>")` if Lean rejects it, and `Error("mismatch: ...")` if Lean
+    /// reads different entities.
+    pub fn parse_entities_json_eq_timed(
+        &self,
+        json: &str,
+        entities: &Entities,
+    ) -> Result<TimedResult<ValidationResponse>, FfiError> {
+        let response = unsafe {
+            call_lean_ffi_takes_obj_and_protobuf(
+                parseEntitiesJsonEq,
+                OwnedLeanObject::new_array_from_buf(json.as_bytes()),
+                &cedar_policy::proto::models::Entities::from(entities),
+            )
+        };
+        match response.as_borrowed().deserialize_into()? {
+            ResultDef::Ok(res) => Ok(TimedResult::from_def(res)),
+            ResultDef::Error(s) => Err(FfiError::LeanBackendError(s)),
+        }
+    }
+    pub fn parse_entities_json_eq(
+        &self,
+        json: &str,
+        entities: &Entities,
+    ) -> Result<ValidationResponse, FfiError> {
+        Ok(self
+            .parse_entities_json_eq_timed(json, entities)?
+            .take_result())
     }
 
     /// Calls the lean backend to run `Cedar.Api.JsonInterface.isAuthorized` on `json`, the
