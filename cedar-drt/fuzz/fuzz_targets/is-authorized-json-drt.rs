@@ -286,11 +286,144 @@ fn write_hierarchy_call(u: &mut Unstructured<'_>, out: &mut String) -> arbitrary
     Ok(())
 }
 
+/// Expressions of the corner mode: extension values and calls, integer limits and overflow,
+/// string escapes and non-ASCII text, `like` patterns, tags, and `has` on quoted attributes.
+const CORNER_CONDITIONS: &[&str] = &[
+    "context.d == decimal(\"1.5\")",
+    "context.d.lessThan(decimal(\"2.0\"))",
+    "decimal(\"1.23456\") == decimal(\"1.2345\")",
+    "decimal(\"-922337203685477.5808\") == decimal(\"-922337203685477.5808\")",
+    "ip(\"192.168.0.1\").isInRange(ip(\"192.168.0.0/16\"))",
+    "ip(\"::1\").isLoopback() && ip(\"1.2.3.4\").isIpv4()",
+    "ip(\"::ffff:1.2.3.4\") == ip(\"1.2.3.4\")",
+    "context.i == ip(\"10.0.0.1\")",
+    "datetime(\"2024-01-01T00:00:00Z\").offset(duration(\"1d\")) == datetime(\"2024-01-02\")",
+    "duration(\"1h30m\").toMinutes() == 90",
+    "datetime(\"1970-01-01\").toTime() == duration(\"0ms\")",
+    "-9223372036854775808 < 0",
+    "9223372036854775807 + 1 > 0",
+    "-(-9223372036854775808) > 0",
+    "context.n * 3 > 0",
+    "context.n - 9223372036854775807 < 0",
+    "context.s like \"*a*b*\"",
+    "context.s like \"\\*\"",
+    "\"\\u{e9}\" == \"\u{e9}\"",
+    "\"a\\0b\" like \"a*\"",
+    "context.s == \"\\u{1F600}\"",
+    "context.r has \"a b\" && context.r[\"a b\"] == 1",
+    "context has \"\\u{e9}\"",
+    "principal.hasTag(\"t\") && principal.getTag(\"t\") == 1",
+    "principal has a && principal.a == 1",
+    "{a: 1, a: 2}.a == 2",
+    "[1, 2, 3].contains(context.n) || [1].containsAll([1, 1])",
+    "[context.n, 2].containsAny(context.l)",
+    "context.l.isEmpty()",
+    "(if context.b then 1 else 2) == 1",
+    "context.e == principal || context.e in principal",
+    "context.e in [principal, resource]",
+    "principal is User || principal is N::Action || principal is Action",
+    "resource in action || action in resource",
+    "1 / 0 == 0",
+];
+
+/// Values of the context attributes that the conditions of the corner mode read, as JSON text.
+fn write_corner_context(u: &mut Unstructured<'_>, out: &mut String) -> arbitrary::Result<()> {
+    const D: &[&str] = &[
+        "{\"__extn\":{\"fn\":\"decimal\",\"arg\":\"1.5\"}}",
+        "{\"__extn\":{\"fn\":\"decimal\",\"arg\":\"-0.0\"}}",
+        "{\"__extn\":{\"fn\":\"decimal\",\"arg\":\"1.50000\"}}",
+        "{\"fn\":\"decimal\",\"arg\":\"1.5\"}",
+        "\"1.5\"",
+    ];
+    const I: &[&str] = &[
+        "{\"__extn\":{\"fn\":\"ip\",\"arg\":\"10.0.0.1\"}}",
+        "{\"__extn\":{\"fn\":\"ip\",\"arg\":\"::ffff:10.0.0.1\"}}",
+        "{\"__extn\":{\"fn\":\"ip\",\"arg\":\"10.0.0.1/32\"}}",
+        "{\"__extn\":{\"fn\":\"datetime\",\"arg\":\"2024-01-01\"}}",
+        "{\"__extn\":{\"fn\":\"duration\",\"arg\":\"1d\"}}",
+    ];
+    const N: &[&str] = &[
+        "0", "1", "-1", "2", "9223372036854775807", "-9223372036854775808", "3074457345618258603",
+        "9223372036854775808", "1.0", "1e2", "-0",
+    ];
+    const S: &[&str] = &[
+        "\"ab\"", "\"a*b\"", "\"*\"", "\"\\u00e9\"", "\"e\\u0301\"", "\"\\ud83d\\ude00\"", "\"\\ud83d\"",
+        "\"a\\u0000b\"", "\"\\n\"", "\"\"",
+    ];
+    const R: &[&str] = &["{\"a b\":1}", "{}", "{\"a b\":1,\"a b\":2}", "{\"\\u00e9\":null}"];
+    const L: &[&str] = &["[]", "[1]", "[2,3]", "[[1]]", "[{}]"];
+    const E: &[&str] = &[
+        "{\"__entity\":{\"type\":\"User\",\"id\":\"a\"}}",
+        "{\"type\":\"User\",\"id\":\"a\"}",
+        "{\"__entity\":{\"type\":\"Action\",\"id\":\"a\"}}",
+        "{\"__entity\":{\"type\":\"Ghost\",\"id\":\"g\"}}",
+    ];
+    out.push('{');
+    let mut first = true;
+    for (key, vals) in [("d", D), ("i", I), ("n", N), ("s", S), ("r", R), ("l", L), ("e", E), ("b", &["true", "false", "1"][..])] {
+        if u.ratio(1, 6)? {
+            continue;
+        }
+        if !first {
+            out.push(',');
+        }
+        first = false;
+        out.push_str(&format!("\"{key}\":{}", u.choose(vals)?));
+    }
+    out.push('}');
+    Ok(())
+}
+
+/// Writes a call with a context and policies built from [`CORNER_CONDITIONS`]: extension values,
+/// integer limits, escapes and non-ASCII text. The entities are a small hierarchy with `tags`.
+/// Used for a sixth of the inputs, and for all of them if `DRT_CORNER_ONLY` is set.
+fn write_corner_call(u: &mut Unstructured<'_>, out: &mut String) -> arbitrary::Result<()> {
+    let mut text = String::new();
+    for _ in 0..u.int_in_range(1..=6)? {
+        let cond = u.choose(CORNER_CONDITIONS)?;
+        let effect = if u.ratio(1, 4)? { "forbid" } else { "permit" };
+        let scope = u.choose(&[
+            "(principal, action, resource)",
+            "(principal is User, action, resource)",
+            "(principal, action == Action::\"view\", resource)",
+            "(principal in Group::\"g\", action in Action::\"all\", resource)",
+        ])?;
+        let cond_kind = if u.ratio(1, 4)? { "unless" } else { "when" };
+        if u.ratio(1, 8)? {
+            text.push_str("@id(\"x\\u{e9}\") ");
+        }
+        text.push_str(&format!("{effect}{scope} {cond_kind} {{ {cond} }};\n"));
+    }
+    let string = serde_json::Value::String(text).to_string();
+    let static_policies = match u.int_in_range(0..=3)? {
+        0 => string,
+        1 => format!("{{\"p\":{string}}}"),
+        2 => format!("{{\"p\":{string},\"p\":{string}}}"),
+        _ => format!("{{\"\\u00e9\":{string},\"e\\u0301\":{string}}}"),
+    };
+    let ids = ["a", "\\u00e9", "\\ud83d\\ude00", "a\\\"b"];
+    let id = u.choose(&ids)?;
+    let action = u.choose(&["\"view\"", "\"all\""])?;
+    let mut context = String::new();
+    write_corner_context(u, &mut context)?;
+    out.push_str(&format!(
+        "{{\"principal\":{{\"type\":\"User\",\"id\":\"{id}\"}},\"action\":{{\"type\":\"Action\",\"id\":{action}}},\"resource\":{{\"type\":\"User\",\"id\":\"a\"}},\"context\":{context},\"entities\":[{{\"uid\":{{\"type\":\"User\",\"id\":\"{id}\"}},\"attrs\":{{\"a\":1}},\"parents\":[{{\"type\":\"Group\",\"id\":\"g\"}}],\"tags\":{{\"t\":1}}}},{{\"uid\":{{\"type\":\"Action\",\"id\":\"view\"}},\"attrs\":{{}},\"parents\":[{{\"type\":\"Action\",\"id\":\"all\"}}]}}],\"policies\":{{\"staticPolicies\":{static_policies}}}}}"
+    ));
+    Ok(())
+}
+
 impl<'a> Arbitrary<'a> for FuzzTargetInput {
     fn arbitrary(u: &mut Unstructured<'a>) -> arbitrary::Result<Self> {
         let mut json = String::new();
         if std::env::var_os("DRT_HIERARCHY_ONLY").is_some() || u.ratio(1, 3)? {
             write_hierarchy_call(u, &mut json)?;
+            return Ok(Self { json });
+        }
+        if std::env::var_os("DRT_CORNER_ONLY").is_some() || u.ratio(1, 6)? {
+            write_corner_call(u, &mut json)?;
+            if u.ratio(1, 8)? {
+                json = mutate(u, json)?;
+            }
             return Ok(Self { json });
         }
         match u.int_in_range(0..=15)? {
