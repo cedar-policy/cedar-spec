@@ -68,7 +68,9 @@ def closedAncestors (es : Spec.Entities) : Map Spec.EntityUID (Set Spec.EntityUI
 that are reachable from it through `ParentEdge es`. A parent that is not an entity of `es` is kept as
 an ancestor and has no parents of its own. The attributes and tags are unchanged. -/
 public def computeTC (es : Spec.Entities) : Spec.Entities :=
+  -- bound outside the lambda so that the closure is computed once, not once per entity
+  let closed := closedAncestors es
   Map.make (es.toList.map λ kv =>
-    (kv.fst, { kv.snd with ancestors := ((closedAncestors es).find? kv.fst).getD ∅ }))
+    (kv.fst, { kv.snd with ancestors := (closed.find? kv.fst).getD ∅ }))
 
 end Cedar.Frontend
