@@ -130,9 +130,18 @@ def testsForReject :=
     testKind "uid type is empty" "[{\"uid\":{\"type\":\"\",\"id\":\"x\"},\"attrs\":{},\"parents\":[]}]" "name",
     testKind "uid type has a reserved word" "[{\"uid\":{\"type\":\"if::A\",\"id\":\"x\"},\"attrs\":{},\"parents\":[]}]" "name",
     testKind "uid type has a trailing ::" "[{\"uid\":{\"type\":\"A::\",\"id\":\"x\"},\"attrs\":{},\"parents\":[]}]" "name",
-    testKind "duplicate entity"
-      "[{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{},\"parents\":[]},{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{},\"parents\":[]}]"
+    testKind "duplicate entity with different attributes"
+      "[{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{},\"parents\":[]},{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{\"a\":1},\"parents\":[]}]"
       "duplicate",
+    testKind "duplicate entity with different parents"
+      "[{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{},\"parents\":[]},{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{},\"parents\":[{\"type\":\"A\",\"id\":\"y\"}]}]"
+      "duplicate",
+    testKind "identical duplicate entity is accepted"
+      "[{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{},\"parents\":[]},{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{},\"parents\":[]}]"
+      "ok",
+    testKind "duplicate entity with parents listed in another order is accepted"
+      "[{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{},\"parents\":[{\"type\":\"A\",\"id\":\"y\"},{\"type\":\"A\",\"id\":\"z\"}]},{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{},\"parents\":[{\"type\":\"A\",\"id\":\"z\"},{\"type\":\"A\",\"id\":\"y\"}]}]"
+      "ok",
     testAttrKind "null" "{\"a\": null}" "unsupported",
     testAttrKind "nested null" "{\"a\": [null]}" "unsupported",
     testAttrKind "__expr escape" "{\"a\": {\"__expr\": \"1 + 1\"}}" "unsupported",
