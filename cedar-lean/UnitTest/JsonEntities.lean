@@ -152,6 +152,12 @@ def testsForReject :=
     testKind "third entry differs from the first"
       "[{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{},\"parents\":[]},{\"uid\":{\"type\":\"B\",\"id\":\"y\"},\"attrs\":{},\"parents\":[]},{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{\"a\":1},\"parents\":[]}]"
       "duplicate",
+    -- Rust (`Entities::from_json_str`) skips the unknown keys of an entity without checking numbers
+    -- and `\u` escapes; Lean rejects them, as the JSON interface of Rust does
+    testKind "number out of range in an unknown key of an entity"
+      "[{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{},\"parents\":[],\"extra\":1e999}]" "json",
+    testKind "lone surrogate in an unknown key of an entity"
+      "[{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{},\"parents\":[],\"extra\":\"\\ud800\"}]" "json",
     testAttrKind "null" "{\"a\": null}" "unsupported",
     testAttrKind "nested null" "{\"a\": [null]}" "unsupported",
     testAttrKind "__expr escape" "{\"a\": {\"__expr\": \"1 + 1\"}}" "unsupported",
