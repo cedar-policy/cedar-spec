@@ -38,6 +38,10 @@ jobs:
         working-directory: ./cedar-lean
         shell: bash
         run: source ~/.profile && lake -R -Kenv=dev update
+      - name: Generate parsers
+        working-directory: ./cedar-lean
+        shell: bash
+        run: source ~/.profile && lake build parsers
       # See the comment on the same step in ci.yml.
       - name: Allow memory overcommit
         shell: bash
