@@ -108,9 +108,13 @@ def testsForErrors :=
       "failure",
     testCall "context is not a record" (call "{}" (context := "1")) "failure",
     testCall "entities is not an array" (call "{}" (entities := "{}")) "failure",
-    testCall "duplicate entity uid"
-      (call "{}" (entities := "[{\"uid\":" ++ alice ++ ",\"attrs\":{},\"parents\":[]},{\"uid\":" ++ alice ++ ",\"attrs\":{},\"parents\":[]}]"))
+    testCall "duplicate entity uid with different attributes"
+      (call "{}" (entities := "[{\"uid\":" ++ alice ++ ",\"attrs\":{\"a\":1},\"parents\":[]},{\"uid\":" ++ alice ++ ",\"attrs\":{\"a\":2},\"parents\":[]}]"))
       "failure",
+    -- Rust accepts two equal entities with the same uid (`Entities::from_entities`)
+    testCall "duplicate entity uid with equal entities"
+      (call "{}" (entities := "[{\"uid\":" ++ alice ++ ",\"attrs\":{},\"parents\":[]},{\"uid\":" ++ alice ++ ",\"attrs\":{},\"parents\":[]}]"))
+      "deny [] []",
     testCall "cyclic parents"
       (call "{}" (entities := "[{\"uid\":" ++ alice ++ ",\"attrs\":{},\"parents\":[" ++ alice ++ "]}]"))
       "failure",
