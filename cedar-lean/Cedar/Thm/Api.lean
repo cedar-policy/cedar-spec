@@ -19,6 +19,7 @@ module
 public import Cedar.Api
 public import Cedar.Thm.Data.Map
 public import Cedar.Thm.Data.Set
+public import Cedar.Thm.Data.LT
 import all Cedar.Api.Entities
 import all Cedar.Api.Authorizer
 import all Cedar.Api.Ffi
@@ -57,6 +58,25 @@ public theorem isAcyclic_sound {es : Spec.Entities} (h : isAcyclic es = true) : 
   have h₂ := h (e, d) h₁
   simp [Set.contains_prop_bool_equiv.mpr hmem] at h₂
 
+/-- The converse of `isTransitivelyClosed_sound`, for a well-formed store `es` (a `Map` with
+sorted keys, which makes `Map.find?` agree with `Map.toList`). -/
+public theorem isTransitivelyClosed_complete {es : Spec.Entities} (hwf : es.WellFormed)
+    (h : TransitivelyClosed es) : isTransitivelyClosed es = true := by
+  simp only [isTransitivelyClosed, List.all_eq_true, Set.all_eq_true]
+  intro ⟨e, d⟩ hmem a ha
+  have he := (Map.in_list_iff_find?_some hwf).mp hmem
+  cases ha' : es.find? a with
+  | none => rfl
+  | some d' => exact Set.subset_def.mpr (h e d a d' he ha ha')
+
+/-- The converse of `isAcyclic_sound`, for a well-formed store `es`. -/
+public theorem isAcyclic_complete {es : Spec.Entities} (hwf : es.WellFormed)
+    (h : Acyclic es) : isAcyclic es = true := by
+  simp only [isAcyclic, List.all_eq_true]
+  intro ⟨e, d⟩ hmem
+  have he := (Map.in_list_iff_find?_some hwf).mp hmem
+  simp [Set.not_contains_prop_bool_equiv.mpr (h e d he)]
+
 /-- The store of an `Entities` is transitively closed. -/
 public theorem entities_transitivelyClosed (es : Entities) : TransitivelyClosed es.toSpec :=
   isTransitivelyClosed_sound es.closed
@@ -86,6 +106,27 @@ public theorem isAuthorized_eq_spec (req : Request) (ps : PolicySet) (es : Entit
     (ps.toSpec.map Spec.Policy.id).Nodup ∧
     Api.isAuthorized req ps es = Spec.isAuthorized req es.toSpec ps.toSpec :=
   ⟨entities_transitivelyClosed es, entities_acyclic es, ps.uniqueIds, rfl⟩
+
+/-- **Completeness of the API authorizer, for the inputs that Rust can build.** For every request
+`req`, every well-formed entity store `es` that is transitively closed and acyclic, and every list of
+policies `ps` with distinct ids, there are a policy set `ps'` and an `Entities` store `es'` with
+`ps'.toSpec = ps` and `es'.toSpec = es`, and `Cedar.Api.isAuthorized` on them returns the response
+of `Cedar.Spec.isAuthorized` on `req`, `es` and `ps`.
+
+The hypotheses are needed. `Cedar.Spec.isAuthorized` is defined on every `Spec.Entities` and every list
+of policies, but a store that is not closed or that has a cycle is not the `toSpec` of any
+`Entities`, and a list with two policies of the same id is not the `toSpec` of any `PolicySet`.
+For a store that is not closed, the answers of the two authorizers differ: with `x` whose ancestors
+are `{h}`, `h` whose ancestors are `{g}`, and the policy `permit(principal in Group::"g", action,
+resource)`, the spec denies, and the closed store with the same parents allows. -/
+public theorem isAuthorized_complete (req : Request) (es : Spec.Entities) (ps : Spec.Policies)
+    (hwf : es.WellFormed) (hc : TransitivelyClosed es) (ha : Acyclic es)
+    (hids : (ps.map Spec.Policy.id).Nodup) :
+    ∃ (ps' : PolicySet) (es' : Entities),
+      ps'.toSpec = ps ∧ es'.toSpec = es ∧
+      Api.isAuthorized req ps' es' = Spec.isAuthorized req es ps :=
+  ⟨⟨ps, hids⟩, ⟨es, isTransitivelyClosed_complete hwf hc, isAcyclic_complete hwf ha⟩,
+    rfl, rfl, rfl⟩
 
 /-- **Soundness of the JSON `isAuthorized`.** If `Cedar.Api.Ffi.isAuthorizedJsonStr` returns the
 response `r` on the text `s`, then there are a request `req`, a policy set `ps` and an entity store
