@@ -51,7 +51,7 @@ open Lean (Json)
 /-- Decodes the `context` of a request. It must read as a record: a context that is an
 entity escape, an extension value, or any non-object is rejected, as in Rust's
 `Context::from_expr`. -/
-def decodeContext (j : Json) : ParseResult (Map Attr Value) := do
+public def decodeContext (j : Json) : ParseResult (Map Attr Value) := do
   match ← decodeValue j with
   | .record m => .ok m
   | _ => .error (.shape "`context` must be a JSON object")

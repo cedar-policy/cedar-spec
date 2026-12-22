@@ -51,6 +51,7 @@ mod test_implementation;
 #[link(name = "Cedar_Cedar_SymCC", kind = "static")]
 #[link(name = "Cedar_Protobuf", kind = "static")]
 #[link(name = "Cedar_CedarProto", kind = "static")]
+#[link(name = "LeanParserGenerator_LeanParserGeneratorRuntime", kind = "static")]
 #[link(name = "batteries_Batteries", kind = "static")]
 #[link(name = "Cedar_CedarFFI", kind = "static")]
 unsafe extern "C" {
@@ -233,6 +234,7 @@ unsafe extern "C" {
     fn parseRequestJson(req: *mut lean_object) -> *mut lean_object;
     fn parseRequestJsonEq(json: *mut lean_object, req: *mut lean_object) -> *mut lean_object;
     fn parseEntitiesJson(req: *mut lean_object) -> *mut lean_object;
+    fn isAuthorizedJson(req: *mut lean_object) -> *mut lean_object;
     fn validateEntitiesPartialSchema(req: *mut lean_object) -> *mut lean_object;
     fn validateRequestPartialSchema(req: *mut lean_object) -> *mut lean_object;
     fn linkPartialSchemas(req: *mut lean_object) -> *mut lean_object;
@@ -1289,6 +1291,38 @@ impl CedarLeanFfi {
         Ok(self.parse_entities_json_timed(json)?.take_result())
     }
 
+    /// Calls the lean backend to run the `isAuthorized` function of the JSON API on `json`,
+    /// an `AuthorizationCall`. Returns the response of the authorizer, or
+    /// `FfiError::LeanBackendError("<category>: <message>")` where the category is `malformed`,
+    /// `failure` or `unsupported`.
+    pub fn is_authorized_json_timed(
+        &self,
+        json: &str,
+    ) -> Result<TimedResult<AuthorizationResponse>, FfiError> {
+        let response = unsafe {
+            call_lean_ffi_function(
+                isAuthorizedJson,
+                OwnedLeanObject::new_array_from_buf(json.as_bytes()),
+            )
+        };
+        match response
+            .as_borrowed()
+            .deserialize_into::<ResultDef<TimedDef<AuthorizationResponseInner>>>()?
+        {
+            ResultDef::Ok(resp) => {
+                let tdef = TimedDef {
+                    data: AuthorizationResponse::from_inner(resp.data)?,
+                    duration: resp.duration,
+                };
+                Ok(TimedResult::from_def(tdef))
+            }
+            ResultDef::Error(s) => Err(FfiError::LeanBackendError(s)),
+        }
+    }
+    pub fn is_authorized_json(&self, json: &str) -> Result<AuthorizationResponse, FfiError> {
+        Ok(self.is_authorized_json_timed(json)?.take_result())
+    }
+
     /// Calls the lean backend to validate the `Request` against the provided `Schema`
     pub fn validate_request_timed(
         &self,
@@ -1469,6 +1503,7 @@ mod test {
     #[link(name = "Cedar_Cedar_SymCC", kind = "static")]
     #[link(name = "Cedar_Protobuf", kind = "static")]
     #[link(name = "Cedar_CedarProto", kind = "static")]
+    #[link(name = "LeanParserGenerator_LeanParserGeneratorRuntime", kind = "static")]
     #[link(name = "batteries_Batteries", kind = "static")]
     #[link(name = "Cedar_CedarFFI", kind = "static")]
     unsafe extern "C" {}

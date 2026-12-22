@@ -29,6 +29,7 @@ public import Cedar.Thm.Frontend.Translation.Completeness
 public import Cedar.Thm.Frontend.StringParsing
 public import Cedar.Thm.Frontend.CstSlice
 public import Cedar.Thm.Frontend.Authorizer
+public import Cedar.Thm.Frontend.IsAuthorized
 public import Cedar.Thm.PolicySlice
 import all Cedar.Frontend.Cst.Authorizer
 import all Cedar.Frontend.Cst.ErrorCollectingSemantics

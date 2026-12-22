@@ -17,6 +17,7 @@
 module
 
 public import Cedar.Spec
+public import Cedar.Api.Entities
 public import Cedar.Frontend.Json.Value
 
 /-!
@@ -33,10 +34,14 @@ The top-level document is an array of objects with the keys `uid`, `attrs` and `
 (required) and `tags` (default `{}`). Other keys are ignored, as in Rust. Two entities with
 the same uid are rejected (the `duplicate` error category).
 
+`entitiesOfJson` and `parseEntities` take `ancestors` to be exactly the set of `parents`. Rust's
+`Entities::from_json_value` also computes the transitive closure of the parent relation and
+rejects a cyclic one. `Cedar.Api.Entities.fromEntities?` does the same, and
+`parseClosedEntities` is the composition of the two.
+
 Not modeled:
 - Parsing against a Cedar schema (implicit `__entity`/`__extn` escapes,
   action entities added from the schema).
-- Transitive closure of parents. `ancestors` is exactly the set of `parents`.
 -/
 
 namespace Cedar.Frontend.Json
@@ -96,5 +101,12 @@ public def parseEntities (s : String) : ParseResult Entities := do
   match Json.parse s with
   | .ok j => entitiesOfJson j
   | .error e => .error (.json e)
+
+/-- Parses a JSON string containing an array of entities, as `parseEntities`, and computes the
+transitive closure of the parents with `Cedar.Api.Entities.fromEntities?`. -/
+public def parseClosedEntities (s : String) : ParseResult Api.Entities := do
+  match Api.Entities.fromEntities? (← parseEntities s) with
+  | some es => .ok es
+  | none => .error (.shape "the parents of the entities have a cycle")
 
 end Cedar.Frontend.Json

@@ -20,6 +20,7 @@ import Cedar.Spec
 import Cedar.Validation
 import Cedar.Frontend.Json.Request
 import Cedar.Frontend.Json.Entities
+import Cedar.Frontend.Json.Call
 import Cedar.SymCC
 import Cedar.SymCC.Verifier
 import Cedar.SymCCOpt
@@ -212,6 +213,22 @@ private def asCompleteSchema (ps : PartialSchema) : Except String Schema :=
       match Cedar.Frontend.Json.parseEntities json with
       | .ok _ => (.ok () : Except String Unit)
       | .error e => .error s!"{e.category}: {e.message}")
+
+/--
+  `req`: the UTF-8 bytes of a JSON document (not a protobuf)
+
+  Runs `Cedar.Frontend.Json.isAuthorizedCall` on the document, an `AuthorizationCall` of the Rust JSON API, and
+  returns a string containing JSON: `ok` with the response of the authorizer (as for
+  `isAuthorized`), or `error` with `"<category>: <message>"`, where the categories are those of
+  `CallError.category`.
+-/
+@[export isAuthorizedJson] unsafe def isAuthorizedJsonFFI (req : ByteArray) : String :=
+  runFfiM do
+    let some json := String.fromUTF8? req | throw "input is not valid UTF-8"
+    let t ← runAndTime (λ () => Cedar.Frontend.Json.isAuthorizedCall json)
+    match t.data with
+    | .ok r => pure { t with data := r }
+    | .error e => throw s!"{e.category}: {e.message}"
 
 /--
   `req`: binary protobuf for a `RequestValidationRequest`

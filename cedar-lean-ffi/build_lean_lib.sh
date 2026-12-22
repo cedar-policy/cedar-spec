@@ -17,4 +17,4 @@
 cd ../cedar-lean/
 lake update
 lake build parsers
-lake build Cedar:static Protobuf:static CedarProto:static Cedar.SymCC:static CedarFFI:static Batteries:static
+lake build Cedar:static Protobuf:static CedarProto:static Cedar.SymCC:static CedarFFI:static Batteries:static @LeanParserGenerator/LeanParserGeneratorRuntime:static

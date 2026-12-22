@@ -394,6 +394,12 @@ test = false
 doc = false
 
 [[bin]]
+name = "is-authorized-json-drt"
+path = "fuzz_targets/is-authorized-json-drt.rs"
+test = false
+doc = false
+
+[[bin]]
 name = "request-validation"
 path = "fuzz_targets/request-validation.rs"
 test = false
