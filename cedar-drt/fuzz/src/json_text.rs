@@ -257,6 +257,11 @@ pub fn write_hierarchy(
         out.push_str(",\"attrs\":");
         match u.int_in_range(0..=7)? {
             0 => out.push_str("{\"a\":{\"__extn\":{\"fn\":\"decimal\",\"arg\":\"1.5\"}}}"),
+            2 if u.ratio(1, 2)? => {
+                out.push_str("{\"a\":");
+                write_extn_value(u, out)?;
+                out.push('}');
+            }
             1 => out.push_str("{\"a\":{\"__entity\":{\"type\":\"User\",\"id\":\"a\"}},\"b\":[1,{\"c\":null}]}"),
             _ => out.push_str("{}"),
         }
@@ -282,3 +287,99 @@ pub fn write_hierarchy(
     Ok(pool)
 }
 
+
+/// Writes the JSON text of an extension value in the `__extn` escape form, with an argument built
+/// from the grammar of the extension type and then edited, so that most arguments are near misses
+/// of the syntax of `decimal`, `ip`, `datetime` or `duration` (signs, leading zeros, missing or
+/// extra digits, bad separators, overflow, offsets, unit orders, IPv6 abbreviations). The
+/// function name is sometimes wrong. The text is used in a context or an attribute.
+pub fn write_extn_value(u: &mut Unstructured<'_>, out: &mut String) -> arbitrary::Result<()> {
+    const DIGITS: &[&str] = &["0", "00", "1", "5", "07", "9", "99999", "922337203685477", "9223372036854775807", "9223372036854775808", "18446744073709551616"];
+    const SIGNS: &[&str] = &["", "", "", "-", "+", "--"];
+    const UNITS: &[&str] = &["d", "h", "m", "s", "ms", "w", "D", " ", ""];
+    const HEX: &[&str] = &["0", "1", "a", "F", "ff", "fff", "ffff", "10000", "g", "", "0000"];
+    let digits = |u: &mut Unstructured<'_>| -> arbitrary::Result<String> { Ok((*u.choose(DIGITS)?).to_string()) };
+    let (name, arg) = match u.int_in_range(0..=3)? {
+        0 => {
+            let frac = if u.ratio(1, 6)? { String::new() } else { format!(".{}", u.choose(&["0", "5", "0000", "00000", "99999", "", "x", "5000000000000000000000"])?) };
+            ("decimal", format!("{}{}{}", u.choose(SIGNS)?, digits(u)?, frac))
+        }
+        1 => {
+            let arg = if u.ratio(1, 2)? {
+                let mut s: Vec<String> = Vec::new();
+                for _ in 0..u.int_in_range(3..=5)? {
+                    s.push((*u.choose(&["0", "1", "255", "256", "010", "08", "-1", "1.5", "", "a", "0x1", "1000"])?).to_string());
+                }
+                let mut s = s.join(".");
+                match u.int_in_range(0..=5)? {
+                    0 => s.push_str(&format!("/{}", u.choose(&["0", "8", "24", "32", "33", "-1", "", "008", "32 ", "a"])?)),
+                    1 => s.push_str(&format!("/{}", u.choose(&["31", "32", "0"])?)),
+                    _ => {}
+                }
+                s
+            } else {
+                let mut groups: Vec<&str> = Vec::new();
+                for _ in 0..u.int_in_range(0..=9)? {
+                    groups.push(u.choose(HEX)?);
+                }
+                let mut s = groups.join(":");
+                match u.int_in_range(0..=5)? {
+                    0 => s = format!("::{s}"),
+                    1 => s = format!("{s}::"),
+                    2 => s = format!("{s}::{}", u.choose(HEX)?),
+                    3 => s.push_str(&format!(":{}", u.choose(&["1.2.3.4", "256.0.0.1", "1.2.3"])?)),
+                    _ => {}
+                }
+                if u.ratio(1, 4)? {
+                    s.push_str(&format!("/{}", u.choose(&["0", "64", "128", "129", "-1", ""])?));
+                }
+                if u.ratio(1, 16)? { s = format!("[{s}]"); }
+                s
+            };
+            ("ip", arg)
+        }
+        2 => {
+            let date = format!(
+                "{}{}-{}-{}",
+                u.choose(&["", "-", "+"])?,
+                u.choose(&["1970", "2024", "0000", "9999", "10000", "99", "12345", "0001"])?,
+                u.choose(&["01", "02", "12", "13", "00", "1", "2"])?,
+                u.choose(&["01", "28", "29", "30", "31", "32", "00", "1"])?
+            );
+            let time = if u.ratio(1, 3)? {
+                String::new()
+            } else {
+                format!(
+                    "T{}:{}:{}{}{}",
+                    u.choose(&["00", "23", "24", "25", "7"])?,
+                    u.choose(&["00", "59", "60", "6"])?,
+                    u.choose(&["00", "59", "60", "61", "0"])?,
+                    u.choose(&["", ".0", ".123", ".1234", ".", ".999"])?,
+                    u.choose(&["Z", "z", "", "+0100", "-0100", "+01:00", "+2400", "+0160", "-0000", "+00", "UTC"])?
+                )
+            };
+            ("datetime", format!("{date}{time}"))
+        }
+        _ => {
+            let mut s = String::from(*u.choose(SIGNS)?);
+            for _ in 0..u.int_in_range(0..=4)? {
+                s.push_str(&digits(u)?);
+                s.push_str(u.choose(UNITS)?);
+            }
+            ("duration", s)
+        }
+    };
+    let name = if u.ratio(1, 24)? { *u.choose(&["Decimal", "date", "ipaddr", "unknown", ""])? } else { name };
+    let arg = serde_json::to_string(&arg).unwrap();
+    let shape = u.int_in_range(0..=9)?;
+    if shape == 0 {
+        // the bare string, which is not an extension value
+        out.push_str(&arg);
+    } else if shape == 1 {
+        // the escape without the `__extn` wrapper
+        out.push_str(&format!("{{\"fn\":\"{name}\",\"arg\":{arg}}}"));
+    } else {
+        out.push_str(&format!("{{\"__extn\":{{\"fn\":\"{name}\",\"arg\":{arg}}}}}"));
+    }
+    Ok(())
+}

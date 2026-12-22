@@ -38,7 +38,10 @@
 use cedar_drt::logger::initialize_log;
 use cedar_drt_inner::{
     fuzz_target,
-    json_text::{Vocabulary, mutate, write_arbitrary_json, write_json, write_key, write_string},
+    json_text::{
+        Vocabulary, mutate, write_arbitrary_json, write_extn_value, write_json, write_key,
+        write_string,
+    },
 };
 use cedar_lean_ffi::{CedarLeanFfi, ValidationResponse};
 use cedar_policy::{Context, EntityUid, Request};
@@ -170,6 +173,32 @@ fn write_uid(u: &mut Unstructured<'_>, out: &mut String) -> arbitrary::Result<()
 
 /// Writes the context: usually an object, otherwise any JSON.
 fn write_context(u: &mut Unstructured<'_>, out: &mut String) -> arbitrary::Result<()> {
+    // Extension values with near-miss arguments, in a quarter of the contexts (all of them if
+    // `DRT_EXTN_ONLY` is set).
+    if std::env::var_os("DRT_EXTN_ONLY").is_some() || u.ratio(1, 4)? {
+        out.push('{');
+        for i in 0..u.int_in_range(1..=3)? {
+            if i > 0 {
+                out.push(',');
+            }
+            out.push_str(&format!("\"k{i}\":"));
+            match u.int_in_range(0..=5)? {
+                0 => {
+                    out.push('[');
+                    write_extn_value(u, out)?;
+                    out.push(']');
+                }
+                1 => {
+                    out.push_str("{\"x\":");
+                    write_extn_value(u, out)?;
+                    out.push('}');
+                }
+                _ => write_extn_value(u, out)?,
+            }
+        }
+        out.push('}');
+        return Ok(());
+    }
     if u.ratio(3, 4)? {
         out.push('{');
         for i in 0..u.int_in_range(0..=3)? {
