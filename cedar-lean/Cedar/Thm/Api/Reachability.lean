@@ -107,6 +107,41 @@ public theorem fromJsonStr?_no_cycle (s : String) (c : Entities) :
   | some c' =>
     exact fromEntities?_isSome_iff es |>.mp (by simp only [hf, Option.isSome_some])
 
+/-- In a transitive store, a path along parent edges is a single parent edge: for every transitive
+store `es` and entity uids `a` and `b`, if `b` is reachable from `a` through one or more parent edges
+of `es`, then `b` is a parent of `a` in `es`. -/
+theorem transGen_parentEdge_of_transitive (es : Spec.Entities) (a b : Spec.EntityUID) :
+  Spec.Entities.Transitive es →
+  Relation.TransGen (ParentEdge es) a b →
+  ParentEdge es a b
+:= by
+  intro ht h
+  induction h with
+  | single h => exact h
+  | @tail x b' _ hxb ih =>
+    have ⟨da, hda, hx⟩ := ih
+    have ⟨dx, hdx, hb⟩ := hxb
+    exact ⟨da, hda, (Set.subset_def.mp (ht a da x dx hda hdx hx)) b' hb⟩
+
+/-- **Loading a store that is already closed does not change `in`.** For every transitive store
+`es`, if `Entities.fromEntities? es` returns `c`, then for every entity uids `a` and `b`,
+`inₑ a b c.toSpec` is `inₑ a b es`. -/
+public theorem fromEntities?_inₑ_of_transitive (es : Spec.Entities) (c : Entities) (a b : Spec.EntityUID) :
+  Spec.Entities.Transitive es →
+  Entities.fromEntities? es = some c →
+  inₑ a b c.toSpec = inₑ a b es
+:= by
+  intro ht h
+  have h₁ := fromEntities?_inₑ_iff es c a b h
+  have h₂ : inₑ a b es = true ↔ a = b ∨ Relation.TransGen (ParentEdge es) a b := by
+    simp only [inₑ, Bool.or_eq_true, beq_iff_eq, Set.contains_prop_bool_equiv]
+    apply or_congr Iff.rfl
+    rw [mem_ancestorsOrEmpty]
+    constructor
+    · intro ⟨d, hd, hb⟩; exact Relation.TransGen.single ⟨d, hd, hb⟩
+    · intro hg; exact transGen_parentEdge_of_transitive es a b ht hg
+  exact Bool.eq_iff_iff.mpr (h₁.trans h₂.symm)
+
 /-- **`in` is strictly asymmetric on the stores of the API.** For every `Entities` store `es` and
 entity uids `a` and `b`, if `a ≠ b` and `inₑ a b es.toSpec` is `true`, then `inₑ b a es.toSpec` is
 `false`. -/
