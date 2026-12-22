@@ -17,6 +17,7 @@
 module
 
 public import Cedar.Spec
+public import Cedar.Frontend.PolicyText
 
 /-!
 # Policy sets of the API
@@ -41,5 +42,12 @@ public structure PolicySet where
 /-- Corresponds to `PolicySet::from_policies`. Returns `none` if two policies have the same id. -/
 public def PolicySet.fromPolicies? (ps : Spec.Policies) : Option PolicySet :=
   if h : (ps.map Spec.Policy.id).Nodup then some ⟨ps, h⟩ else none
+
+/-- Corresponds to `PolicySet::from_str`. Reads the text of a list of static policies with
+`Cedar.Frontend.parsePolicies?`, and numbers them `policy0`, `policy1`, ... with
+`Cedar.Frontend.namePolicies`. Returns `none` if the text does not parse and translate. The ids are
+distinct, so the set is always built. -/
+public def PolicySet.fromStr? (src : String) : Option PolicySet := do
+  PolicySet.fromPolicies? (Frontend.namePolicies (← Frontend.parsePolicies? src))
 
 end Cedar.Api

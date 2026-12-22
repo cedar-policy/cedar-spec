@@ -18,7 +18,7 @@ module
 
 public import Cedar.Spec
 public import Cedar.Frontend.Cst
-public import Cedar.Api
+public import Cedar.Frontend.PolicyText
 public import Cedar.Frontend.Parsers.PolicyParser
 public import Cedar.Frontend.Json.Value
 public import Cedar.Frontend.Json.Request
@@ -30,8 +30,8 @@ public import Cedar.Frontend.Json.Entities
 This file specifies how the `isAuthorized` function of Cedar's JSON API (`cedar_policy::ffi`,
 `AuthorizationCall`, which `cedar-wasm` exposes as `isAuthorized`) reads its input. The function takes
 the text of a JSON document and returns either a decision with its diagnostics, or an error. Here
-the document is loaded into an `AuthorizationCall`, and `isAuthorizedCall` evaluates it with
-`Cedar.Api.isAuthorized`. The document is
+the document is loaded into an `AuthorizationCall`. `Cedar.Api.Ffi.isAuthorizedJsonStr` then builds
+the types of `Cedar.Api` from it and evaluates it. The document is
 
 ```
 { "principal": <EntityUid>, "action": <EntityUid>, "resource": <EntityUid>, "context": <record>,
@@ -41,14 +41,12 @@ the document is loaded into an `AuthorizationCall`, and `isAuthorizedCall` evalu
   "schema": <string | object>?, "validateRequest": <bool>? }
 ```
 
-`principal`, `action`, `resource` and `context` are read as in `Cedar.Frontend.Json.Request`.
-`entities` is read as in `Cedar.Frontend.Json.Entities`, followed by the computation of the
-transitive closure of the parents (`Cedar.Api.Entities.fromEntities?`), as `Entities::from_json_value`
-does. The result is a `Cedar.Api.Entities`, and the authorizer is only called on those. The policies
-are a `Cedar.Api.PolicySet`.
-`staticPolicies` is the text of a set of policies, read by the verified policy parser
-(`PolicyParser.parseStr`) and translated by `Cst.Policies.toPolicies?`, or an object from policy
-ids to the text of one policy. The three inputs are then given to `Cedar.Api.isAuthorized`.
+`principal`, `action`, `resource` and `context` are read as in `Cedar.Frontend.Json.Request`, and
+`entities` as in `Cedar.Frontend.Json.Entities`. `staticPolicies` is the text of a set of policies,
+read by the verified policy parser (`PolicyParser.parseStr`) and translated by
+`Cst.Policies.toPolicies?`, or an object from policy ids to the text of one policy. The entities
+read here have `ancestors` equal to the parents. The transitive closure of the entities and the
+check that the policy ids are distinct are done by `Cedar.Api`, as in Rust.
 
 The function is intentionally more restrictive than Rust. Some documents that Rust accepts are an
 artifact of how it uses `serde`, or are out of the model, and are rejected with the error
@@ -184,18 +182,11 @@ def checkCall (j : Json) : CallResult Unit :=
 
 ----- Policies -----
 
-/-- Parses the text of policies, and translates them to `Spec.Policy`, without ids. -/
+/-- Reads the text of policies, without ids. -/
 def parsePolicyText (src : String) : CallResult Policies :=
-  match _root_.PolicyParser.parseStr src with
-  | none => .error (.failure "the text is not a list of policies")
-  | some cst =>
-    match cst.toPolicies? with
-    | some ps => .ok ps
-    | none => .error (.failure "a policy does not translate (invalid scope, effect, condition or slot)")
-
-/-- Rust names the policies of a text `policy0`, `policy1`, ... in order (`with_generated_policyids`). -/
-def namePolicies (ps : Policies) : Policies :=
-  ps.mapIdx λ i p => { p with id := s!"policy{i}" }
+  match parsePolicies? src with
+  | some ps => .ok ps
+  | none => .error (.failure "the text is not a list of policies that translate")
 
 /-- Parses the text of exactly one policy, and gives it the id `id`. -/
 def parseOnePolicy (id : String) (src : String) : CallResult Policy := do
@@ -206,7 +197,7 @@ def parseOnePolicy (id : String) (src : String) : CallResult Policy := do
 /-- Reads `staticPolicies`. -/
 def decodeStaticPolicies (j : Json) : CallResult Policies :=
   match j with
-  | .str src => namePolicies <$> parsePolicyText src
+  | .str src => Frontend.namePolicies <$> parsePolicyText src
   | .arr a =>
     if a.isEmpty then .ok []
     else .error (.unsupported "an array of policies")
@@ -234,12 +225,12 @@ def decodePolicySet (j : Json) : CallResult Policies :=
 
 ----- The call -----
 
-/-- A decoded call, corresponding to `cedar_policy::ffi::AuthorizationCall` without a schema: the
-inputs of `Cedar.Api.isAuthorized`. -/
+/-- A decoded call, corresponding to `cedar_policy::ffi::AuthorizationCall` without a schema. The
+entities and the policies are as written in the call, and are not yet the types of `Cedar.Api`. -/
 public structure AuthorizationCall where
-  request : Api.Request
-  policies : Api.PolicySet
-  entities : Api.Entities
+  request : Request
+  policies : Policies
+  entities : Entities
 
 /-- Reads the components of a call, assuming that `checkCall` succeeded on it. -/
 def decodeCall (j : Json) : CallResult AuthorizationCall :=
@@ -258,13 +249,7 @@ def decodeCall (j : Json) : CallResult AuthorizationCall :=
     let resource ← (decodeUid (← get "resource")).mapError CallError.ofJson
     let context ← (decodeContext (← get "context")).mapError CallError.ofJson
     let entities ← (entitiesOfJson (← get "entities")).mapError CallError.ofJson
-    let entities ← match Api.Entities.fromEntities? entities with
-      | some es => .ok es
-      | none => .error (.failure "the parents of the entities have a cycle")
     let policies ← decodePolicySet (← get "policies")
-    let policies ← match Api.PolicySet.fromPolicies? policies with
-      | some ps => .ok ps
-      | none => .error (.failure "two policies have the same id")
     .ok { request := { principal, action, resource, context }, policies, entities }
   | _ => .error (.malformed "the call must be a JSON object")
 
@@ -279,11 +264,5 @@ public def parseCall (s : String) : CallResult AuthorizationCall := do
   match Json.parse s with
   | .ok j => callOfJson j
   | .error e => .error (.malformed s!"json: {e}")
-
-/-- The `isAuthorized` function of the JSON API: loads the call from its text with `parseCall`,
-and evaluates it with `Cedar.Api.isAuthorized`. -/
-public def isAuthorizedCall (s : String) : CallResult Response := do
-  let c ← parseCall s
-  .ok (Api.isAuthorized c.request c.policies c.entities)
 
 end Cedar.Frontend.Json

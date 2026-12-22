@@ -17,6 +17,7 @@
 module
 
 public import Cedar.Spec
+public import Cedar.Frontend.Json.Entities
 
 /-!
 # Entities of the API
@@ -90,5 +91,14 @@ public def Entities.fromEntities? (es : Spec.Entities) : Option Entities :=
   if hc : isTransitivelyClosed c = true then
     if ha : isAcyclic c = true then some ⟨c, hc, ha⟩ else none
   else none
+
+/-- Corresponds to `Entities::from_json_str` without a schema. Reads the JSON text of an array of
+entities with `Cedar.Frontend.Json.parseEntities`, and computes the closure with
+`Entities.fromEntities?`. -/
+public def Entities.fromJsonStr? (json : String) :
+    Except Frontend.Json.JsonError Entities := do
+  match Entities.fromEntities? (← Frontend.Json.parseEntities json) with
+  | some es => .ok es
+  | none => .error (.shape "the parents of the entities have a cycle")
 
 end Cedar.Api

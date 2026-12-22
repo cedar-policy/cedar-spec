@@ -21,6 +21,7 @@ import UnitTest.IPAddr
 import UnitTest.JsonRequest
 import UnitTest.JsonEntities
 import UnitTest.JsonIsAuthorized
+import UnitTest.ApiFromJson
 import UnitTest.Levels
 import UnitTest.Main
 import UnitTest.Proto

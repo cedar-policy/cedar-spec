@@ -17,6 +17,7 @@
 module
 
 public import Cedar.Spec
+public import Cedar.Api.Request
 public import Cedar.Api.Entities
 public import Cedar.Api.PolicySet
 
@@ -36,9 +37,6 @@ argument orders. Code that refers to both writes the qualified names `Api.isAuth
 -/
 
 namespace Cedar.Api
-
-/-- A request: a principal, an action, a resource and a context. -/
-public abbrev Request := Spec.Request
 
 /-- A response: the decision, the ids of the determining policies and the ids of the policies with
 an error. -/

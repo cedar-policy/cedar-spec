@@ -15,7 +15,8 @@
  */
 
 //! Differential test of schema-less entity JSON parsing: Rust's
-//! `Entities::from_json_str(_, None)` against Lean's `Cedar.Frontend.Json.parseEntities`.
+//! `Entities::from_json_str(_, None)` against Lean's `Cedar.Api.Entities.fromJsonStr?`, which reads
+//! the entities and computes the transitive closure of the parents.
 //!
 //! The input is mostly *not* a well-formed entity document. Half of the inputs are the
 //! raw fuzzer string. The other half is syntactically valid JSON built from the
@@ -208,8 +209,6 @@ fn uses_serde_seq_form(json: &str) -> bool {
 ///
 /// - Rust accepts `{"__extn": {"fn": "unknown", ...}}` (a partial value). The Lean
 ///   `Value` has no unknowns, so Lean rejects the call with the category `extension`.
-/// - Rust computes the transitive closure of `parents` and fails on a cycle. Lean takes
-///   `parents` as the ancestor set and does not look for cycles.
 /// - Lean rejects a duplicate key in any object. Rust rejects them in the fields it
 ///   reads, but not inside the values of fields it ignores (such as `"extra"`).
 /// - Rust reads entities and uids from JSON arrays, see `uses_serde_seq_form`.
@@ -233,9 +232,6 @@ fn known_difference(
             if msg.starts_with("shape:") && uses_serde_seq_form(json) =>
         {
             Some("Rust reads a struct from a JSON array (serde derive); Lean does not")
-        }
-        (Err(EntitiesError::TransitiveClosureError(_)), ValidationResponse::Ok(())) => {
-            Some("Rust rejects a cyclic parent graph; Lean does not compute the closure")
         }
         _ => None,
     }

@@ -21,6 +21,7 @@ public import Cedar.Thm.Data.Map
 public import Cedar.Thm.Data.Set
 import all Cedar.Api.Entities
 import all Cedar.Api.Authorizer
+import all Cedar.Api.Ffi
 
 /-!
 # The API authorizer runs on closed entities and distinct policy ids
@@ -85,5 +86,23 @@ public theorem isAuthorized_eq_spec (req : Request) (ps : PolicySet) (es : Entit
     (ps.toSpec.map Spec.Policy.id).Nodup ∧
     Api.isAuthorized req ps es = Spec.isAuthorized req es.toSpec ps.toSpec :=
   ⟨entities_transitivelyClosed es, entities_acyclic es, ps.uniqueIds, rfl⟩
+
+/-- **Soundness of the JSON `isAuthorized`.** If `Cedar.Api.Ffi.isAuthorizedJsonStr` returns the
+response `r` on the text `s`, then there are a request `req`, a policy set `ps` and an entity store
+`es` such that `r` is `Cedar.Api.isAuthorized req ps es`. By `isAuthorized_eq_spec`, `r` is then the
+response of the Cedar authorizer on closed entities and on policies with distinct ids. -/
+public theorem isAuthorizedJsonStr_sound {s : String} {r : Response}
+    (h : Ffi.isAuthorizedJsonStr s = .ok r) :
+    ∃ (req : Request) (ps : PolicySet) (es : Entities), r = Api.isAuthorized req ps es := by
+  unfold Ffi.isAuthorizedJsonStr at h
+  cases hc : Cedar.Frontend.Json.parseCall s with
+  | error e => simp [hc, bind, Except.bind] at h
+  | ok c =>
+    cases ht : Ffi.toApi c with
+    | error e => simp [hc, ht, bind, Except.bind] at h
+    | ok t =>
+      obtain ⟨req, ps, es⟩ := t
+      simp only [hc, ht, bind, Except.bind, Except.ok.injEq] at h
+      exact ⟨req, ps, es, h.symm⟩
 
 end Cedar.Thm

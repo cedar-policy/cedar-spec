@@ -20,6 +20,9 @@ module
    the invariants that Rust enforces by construction, and the authorizer. The loaders of the
    frontend (`Cedar.Frontend`) return these types. -/
 
+public import Cedar.Api.Entity
+public import Cedar.Api.Request
 public import Cedar.Api.Entities
 public import Cedar.Api.PolicySet
 public import Cedar.Api.Authorizer
+public import Cedar.Api.Ffi

@@ -15,10 +15,11 @@
 -/
 
 import Cedar.Frontend
+import Cedar.Api
 import Cedar.Spec
 import UnitTest.Run
 
-/-! Unit tests for `Cedar.Frontend.Json.isAuthorizedCall` in `Cedar/Frontend/Json/Call.lean`. -/
+/-! Unit tests for `Cedar.Api.Ffi.isAuthorizedJsonStr` in `Cedar/Api/Ffi.lean`. -/
 
 namespace UnitTest.JsonIsAuthorized
 
@@ -34,7 +35,7 @@ private def summary : CallResult Response → String
   | .error e => e.category
 
 private def testCall (name : String) (input : String) (expected : String) : TestCase IO :=
-  test name ⟨λ _ => checkEq (summary (Cedar.Frontend.Json.isAuthorizedCall input)) expected⟩
+  test name ⟨λ _ => checkEq (summary (Cedar.Api.Ffi.isAuthorizedJsonStr input)) expected⟩
 
 private def str (s : String) : String := (Lean.Json.str s).compress
 

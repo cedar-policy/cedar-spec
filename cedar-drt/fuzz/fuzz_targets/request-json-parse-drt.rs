@@ -15,7 +15,7 @@
  */
 
 //! Differential test of JSON request parsing without a schema: Rust against Lean's
-//! `Cedar.Frontend.Json.parseRequest`.
+//! `Cedar.Frontend.Json.parseRequest`, through `Cedar.Api.Request.fromJsonStr?`.
 //!
 //! Rust has no single function that reads a JSON request. The Rust side here reads the
 //! document as `cedar-testing`'s `JsonRequest` does (a serde struct with `principal`, `action`,

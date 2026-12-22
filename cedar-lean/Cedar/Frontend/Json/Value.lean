@@ -375,4 +375,11 @@ public def decodeUid (j : Json) : ParseResult EntityUID :=
         | none => .error (.shape "expected an entity uid: {\"type\": ..., \"id\": ...}")
   | _ => .error (.shape "expected an entity uid: {\"type\": ..., \"id\": ...}")
 
+/-- Parses a JSON string containing an entity uid, as `decodeUid` reads it. -/
+public def parseUid (s : String) : ParseResult EntityUID := do
+  let s ← prepareText s
+  match Json.parse s with
+  | .ok j => decodeUid j
+  | .error e => .error (.json e)
+
 end Cedar.Frontend.Json

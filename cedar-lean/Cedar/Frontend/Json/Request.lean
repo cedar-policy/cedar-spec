@@ -56,6 +56,13 @@ public def decodeContext (j : Json) : ParseResult (Map Attr Value) := do
   | .record m => .ok m
   | _ => .error (.shape "`context` must be a JSON object")
 
+/-- Parses a JSON string containing a context. -/
+public def parseContext (s : String) : ParseResult (Map Attr Value) := do
+  let s ← prepareText s
+  match Json.parse s with
+  | .ok j => decodeContext j
+  | .error e => .error (.json e)
+
 /-- Removes the field `k` from the object and returns its value and the rest of the object. -/
 def takeField (k : String) (m : Std.TreeMap.Raw String Json compare) :
     ParseResult (Json × Std.TreeMap.Raw String Json compare) :=

@@ -17,7 +17,6 @@
 module
 
 public import Cedar.Spec
-public import Cedar.Api.Entities
 public import Cedar.Frontend.Json.Value
 
 /-!
@@ -81,6 +80,13 @@ def decodeEntity (j : Json) : ParseResult (EntityUID × EntityData) :=
     .ok (uid, { attrs := attrs, ancestors := Set.make parents, tags := tags })
   | _ => .error (.shape "entity must be an object")
 
+/-- Parses a JSON string containing one entity. -/
+public def parseEntity (s : String) : ParseResult (EntityUID × EntityData) := do
+  let s ← prepareText s
+  match Json.parse s with
+  | .ok j => decodeEntity j
+  | .error e => .error (.json e)
+
 /-- Decodes a JSON array of entities. -/
 public def entitiesOfJson (j : Json) : ParseResult Entities :=
   match j with
@@ -101,12 +107,5 @@ public def parseEntities (s : String) : ParseResult Entities := do
   match Json.parse s with
   | .ok j => entitiesOfJson j
   | .error e => .error (.json e)
-
-/-- Parses a JSON string containing an array of entities, as `parseEntities`, and computes the
-transitive closure of the parents with `Cedar.Api.Entities.fromEntities?`. -/
-public def parseClosedEntities (s : String) : ParseResult Api.Entities := do
-  match Api.Entities.fromEntities? (← parseEntities s) with
-  | some es => .ok es
-  | none => .error (.shape "the parents of the entities have a cycle")
 
 end Cedar.Frontend.Json
