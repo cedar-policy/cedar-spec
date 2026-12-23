@@ -29,6 +29,7 @@ public import Cedar.Frontend.SchemaCst
 public import Cedar.Frontend.SchemaError
 public import Cedar.Frontend.SchemaFragment
 public import Cedar.Frontend.SchemaToFragment
+public import Cedar.Frontend.SchemaResolve
 public import Cedar.Frontend.SchemaText
 public import Cedar.Frontend.TransitiveClosure
 public import Cedar.Frontend.Parsers.PolicyLexer

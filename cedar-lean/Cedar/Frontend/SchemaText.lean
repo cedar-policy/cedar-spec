@@ -18,15 +18,18 @@ module
 
 public import Cedar.Frontend.SchemaError
 public import Cedar.Frontend.SchemaToFragment
+public import Cedar.Frontend.SchemaResolve
 public import Cedar.Frontend.Parsers.SchemaParser
 
 /-!
 # Schemas from text
 
-This file reads the Cedar schema format into a schema fragment (`Cedar.Frontend.SchemaFragment`).
+This file reads the Cedar schema format into a schema fragment (`Cedar.Frontend.SchemaFragment`)
+and into a partial schema (`Cedar.Validation.PartialSchema`).
 The text is read by the verified parser `SchemaParser.parseStr` (grammar in
-`Cedar/Frontend/Parsers/schema.lig`, concrete syntax tree in `Cedar.Frontend.SchemaCst`), and the
-tree is translated by `Cedar.Frontend.SchemaToFragment.toFragment`. A text is a sequence of
+`Cedar/Frontend/Parsers/schema.lig`, concrete syntax tree in `Cedar.Frontend.SchemaCst`), the
+tree is translated by `Cedar.Frontend.SchemaToFragment.toFragment`, and the fragment is resolved by
+`Cedar.Frontend.SchemaResolve.resolve`. A text is a sequence of
 declarations of entity types, actions and common types, each optionally annotated, and of namespace
 blocks that contain declarations:
 
@@ -50,7 +53,8 @@ the name of an attribute or of an action, and as an annotation key. A digit that
 identifier is a `syntax` error.
 
 **Errors.** `syntax` is the error of the parser, `grammarAction` and `fragment` are the errors of
-`Cedar.Frontend.SchemaToFragment.toFragment`.
+`Cedar.Frontend.SchemaToFragment.toFragment`, and `schema` is the error of
+`Cedar.Frontend.SchemaResolve.resolve`.
 -/
 
 @[expose] public section
@@ -71,5 +75,11 @@ def parseFragment (src : String) : Result SchemaFragment.Fragment :=
   match parseCst? src with
   | some s => SchemaToFragment.toFragment s
   | none => .error (.syntax "the text is not a schema in the Cedar format")
+
+/-- Reads the text of a schema into a partial schema: the result of `parseFragment`, resolved by
+`SchemaResolve.resolve`. A declaration that is written `external` gives an `external` entry of the
+partial schema. -/
+def parseSchema (src : String) : Result Validation.PartialSchema := do
+  SchemaResolve.resolve (← parseFragment src)
 
 end Cedar.Frontend.SchemaText

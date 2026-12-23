@@ -14,21 +14,40 @@
  limitations under the License.
 -/
 
+import Cedar.Api
 import Cedar.Frontend
 import Cedar.Spec
 import UnitTest.Run
 
 /-!
-Unit tests for the first two stages of reading the Cedar schema format: the parser
-(`Cedar/Frontend/Parsers/schema.lig`) and the translation of its syntax tree to a schema fragment
-(`Cedar/Frontend/SchemaToFragment.lean`).
+Unit tests for reading the Cedar schema format: the parser (`Cedar/Frontend/Parsers/schema.lig`),
+the translation of its syntax tree to a schema fragment (`Cedar/Frontend/SchemaToFragment.lean`), the
+resolution of the fragment (`Cedar/Frontend/SchemaResolve.lean`) and `Cedar.Api.Schema.fromCedarStr?`.
 
-The tests come from three sources:
+The tests of the first two stages come from three sources:
 - `kindCases`: texts with the kind of result that they must have. The cases come from
   `ParserTestCedarSchema.lean` of LeanParserGenerator and from the grammar-level and translation tests
   of the Rust implementation (`cedar_schema/test.rs`);
 - `whiteSpaceCases`: the characters that the lexer skips and the ones that it rejects;
 - `fragmentCases`: the fragment that some texts are read as.
+
+The tests of the resolution come from four sources:
+- `resolveKindCases`: the schemas that the tests of the Rust implementation read with
+  `from_cedarschema_str` (`cedar_schema/test.rs`, and `schema.rs` for the Cedar format), with the
+  kind of result that `Schema.fromCedarStr?` has. For each text, the Rust implementation accepts
+  the text exactly when the kind is `ok`, or `external`: a text with a declaration that is written
+  `external` is a partial schema in Rust and not a `Schema`. This was checked by running the command
+  line tool of that implementation on every text;
+- `matrixCases`: the combinations of the places and the scopes of a type name of the tests of
+  `schema/test_579.rs`;
+- `entryCases`: the entries of the `Schema` that some texts are read as;
+- `partialCases`: the partial schema of a text with `external` declarations, and the file
+  `SchemaText-test-data/example.cedarschema`, which is the file `cedar_schema/testfiles/example.cedarschema`
+  of the Rust implementation.
+
+The tests of the Rust implementation that are not ported are those that read a JSON schema, check
+a warning, a source location or an error message, print a schema in the Cedar format, or build a
+fragment as a value.
 -/
 
 namespace UnitTest.SchemaText
@@ -474,6 +493,1449 @@ def testsForSize : TestSuite IO :=
       checkEq (kind (parseFragment (nestedRecords 1000))) "ok"⟩
   ]
 
-def tests : List (TestSuite IO) := [testsForKinds, testsForFragments, testsForSize]
+/-- The wrappers of the declarations in which the name `MyType` is used, indexed by where `MyType` is
+declared (see `matrixCases`). `#` marks the place of the declaration that uses `MyType`. -/
+private def sceneTemplates : List (String × String) := [
+  ("a1", r#"namespace NS1 {
+            entity User, Resource;
+            entity MyType;
+            #
+        }"#),
+  ("a2", r#"namespace NS1 {
+            entity User, Resource;
+            type MyType = String;
+            #
+        }"#),
+  ("b1", r#"entity MyType;
+        namespace NS1 {
+            entity User, Resource;
+            #
+        }"#),
+  ("b2", r#"type MyType = String;
+        namespace NS1 {
+            entity User, Resource;
+            #
+        }"#),
+  ("c", r#"namespace NS1 {
+            entity User, Resource;
+            #
+        }"#),
+  ("d1", r#"namespace NS2 {
+            entity MyType;
+        }
+        namespace NS1 {
+            entity User, Resource;
+            #
+        }"#),
+  ("d2", r#"namespace NS2 {
+            type MyType = String;
+        }
+        namespace NS1 {
+            entity User, Resource;
+            #
+        }"#),
+]
+
+/-- The declarations that use the name `MyType`, or `ActionGroup`, in one of six places. -/
+private def positions : List (String × String) := [
+  ("A1", r#"action Read appliesTo { principal: [User], resource: [Resource], context: { foo: MyType }};"#),
+  ("A2", r#"action Read appliesTo { principal: [User], resource: [Resource], context: { foo: NS1::MyType }};"#),
+  ("A3", r#"action Read appliesTo { principal: [User], resource: [Resource], context: { foo: NS2::MyType }};"#),
+  ("B1", r#"entity E { foo: MyType };"#),
+  ("B2", r#"entity E { foo: NS1::MyType };"#),
+  ("B3", r#"entity E { foo: NS2::MyType };"#),
+  ("C1", r#"type E = { foo: MyType };"#),
+  ("C2", r#"type E = { foo: NS1::MyType };"#),
+  ("C3", r#"type E = { foo: NS2::MyType };"#),
+  ("D1", r#"entity E in [MyType];"#),
+  ("D2", r#"entity E in [NS1::MyType];"#),
+  ("D3", r#"entity E in [NS2::MyType];"#),
+  ("E1", r#"action Read appliesTo { principal: [MyType], resource: [Resource] };"#),
+  ("E2", r#"action Read appliesTo { principal: [NS1::MyType], resource: [Resource] };"#),
+  ("E3", r#"action Read appliesTo { principal: [NS2::MyType], resource: [Resource] };"#),
+  ("F1a", r#"namespace NS1 {
+        action ActionGroup;
+        action Read in [ActionGroup];
+    }"#),
+  ("F1b", r#"action ActionGroup;
+    namespace NS1 {
+        action Read in [ActionGroup];
+    }"#),
+  ("F1c", r#"namespace NS1 {
+        action Read in [ActionGroup];
+    }"#),
+  ("F2a", r#"namespace NS1 {
+        action ActionGroup;
+        action Read in [NS1::Action::"ActionGroup"];
+    }"#),
+  ("F2b", r#"action ActionGroup;
+    namespace NS1 {
+        action Read in [NS1::Action::"ActionGroup"];
+    }"#),
+  ("F2c", r#"namespace NS1 {
+        action Read in [NS1::Action::"ActionGroup"];
+    }"#),
+  ("F3a", r#"namespace NS1 {
+        action ActionGroup;
+        action Read in [NS2::Action::"ActionGroup"];
+    }"#),
+  ("F3b", r#"action ActionGroup;
+    namespace NS1 {
+        action Read in [NS2::Action::"ActionGroup"];
+    }"#),
+  ("F3c", r#"namespace NS1 {
+        action Read in [NS2::Action::"ActionGroup"];
+    }"#),
+  ("F3d", r#"namespace NS2 {
+        action ActionGroup;
+    }
+    namespace NS1 {
+        action Read in [NS2::Action::"ActionGroup"];
+    }"#),
+]
+
+/-- Tells for each pair of a scene template and a position whether the schema is accepted. -/
+private def matrixCases : List (String × String × String × Bool) := [
+  ("A1a1", "a1", "A1", true),
+  ("A1a2", "a2", "A1", true),
+  ("A1b1", "b1", "A1", true),
+  ("A1b2", "b2", "A1", true),
+  ("A1c", "c", "A1", false),
+  ("A2a1", "a1", "A2", true),
+  ("A2a2", "a2", "A2", true),
+  ("A2b1", "b1", "A2", false),
+  ("A2b2", "b2", "A2", false),
+  ("A2c", "c", "A2", false),
+  ("A3a1", "a1", "A3", false),
+  ("A3a2", "a2", "A3", false),
+  ("A3b1", "b1", "A3", false),
+  ("A3b2", "b2", "A3", false),
+  ("A3c", "c", "A3", false),
+  ("A3d1", "d1", "A3", true),
+  ("A3d2", "d2", "A3", true),
+  ("B1a1", "a1", "B1", true),
+  ("B1a2", "a2", "B1", true),
+  ("B1b1", "b1", "B1", true),
+  ("B1b2", "b2", "B1", true),
+  ("B1c", "c", "B1", false),
+  ("B2a1", "a1", "B2", true),
+  ("B2a2", "a2", "B2", true),
+  ("B2b1", "b1", "B2", false),
+  ("B2b2", "b2", "B2", false),
+  ("B2c", "c", "B2", false),
+  ("B3a1", "a1", "B3", false),
+  ("B3a2", "a2", "B3", false),
+  ("B3b1", "b1", "B3", false),
+  ("B3b2", "b2", "B3", false),
+  ("B3c", "c", "B3", false),
+  ("B3d1", "d1", "B3", true),
+  ("B3d2", "d2", "B3", true),
+  ("C1a1", "a1", "C1", true),
+  ("C1a2", "a2", "C1", true),
+  ("C1b1", "b1", "C1", true),
+  ("C1b2", "b2", "C1", true),
+  ("C1c", "c", "C1", false),
+  ("C2a1", "a1", "C2", true),
+  ("C2a2", "a2", "C2", true),
+  ("C2b1", "b1", "C2", false),
+  ("C2b2", "b2", "C2", false),
+  ("C2c", "c", "C2", false),
+  ("C3a1", "a1", "C3", false),
+  ("C3a2", "a2", "C3", false),
+  ("C3b1", "b1", "C3", false),
+  ("C3b2", "b2", "C3", false),
+  ("C3c", "c", "C3", false),
+  ("C3d1", "d1", "C3", true),
+  ("C3d2", "d2", "C3", true),
+  ("D1a1", "a1", "D1", true),
+  ("D1a2", "a2", "D1", false),
+  ("D1b1", "b1", "D1", true),
+  ("D1b2", "b2", "D1", false),
+  ("D1c", "c", "D1", false),
+  ("D2a1", "a1", "D2", true),
+  ("D2a2", "a2", "D2", false),
+  ("D2b1", "b1", "D2", false),
+  ("D2b2", "b2", "D2", false),
+  ("D2c", "c", "D2", false),
+  ("D3a1", "a1", "D3", false),
+  ("D3a2", "a2", "D3", false),
+  ("D3b1", "b1", "D3", false),
+  ("D3b2", "b2", "D3", false),
+  ("D3c", "c", "D3", false),
+  ("D3d1", "d1", "D3", true),
+  ("D3d2", "d2", "D3", false),
+  ("E1a1", "a1", "E1", true),
+  ("E1a2", "a2", "E1", false),
+  ("E1b1", "b1", "E1", true),
+  ("E1b2", "b2", "E1", false),
+  ("E1c", "c", "E1", false),
+  ("E2a1", "a1", "E2", true),
+  ("E2a2", "a2", "E2", false),
+  ("E2b1", "b1", "E2", false),
+  ("E2b2", "b2", "E2", false),
+  ("E2c", "c", "E2", false),
+  ("E3a1", "a1", "E3", false),
+  ("E3a2", "a2", "E3", false),
+  ("E3b1", "b1", "E3", false),
+  ("E3b2", "b2", "E3", false),
+  ("E3c", "c", "E3", false),
+  ("E3d1", "d1", "E3", true),
+  ("E3d2", "d2", "E3", false),
+  ("F1a", "", "F1a", true),
+  ("F1b", "", "F1b", true),
+  ("F1c", "", "F1c", false),
+  ("F2a", "", "F2a", true),
+  ("F2b", "", "F2b", false),
+  ("F2c", "", "F2c", false),
+  ("F3a", "", "F3a", false),
+  ("F3b", "", "F3b", false),
+  ("F3c", "", "F3c", false),
+  ("F3d", "", "F3d", true),
+]
+
+----- Resolution -----
+
+private def resolveKind (src : String) : String := kind (Cedar.Api.Schema.fromCedarStr? src)
+
+private def testResolveKind (name src expected : String) : TestCase IO :=
+  test s!"{name}: {expected}" ⟨λ _ => checkEq (resolveKind src) expected⟩
+
+/-- The texts of the tests of the Rust implementation that read a schema in the Cedar format, with
+the kind of the result of `Schema.fromCedarStr?`. -/
+private def resolveKindCases : List (String × String × String) := [
+  ("cedar_schema/test.rs no_applies_to", r#"action "Foo";"#,
+    "ok"),
+  ("cedar_schema/test.rs just_context", r#"action "Foo" appliesTo { context: {} };"#,
+    "fragment"),
+  ("cedar_schema/test.rs just_principal", r#"entity a;
+        action "Foo" appliesTo { principal: a, context: {}  };"#,
+    "fragment"),
+  ("cedar_schema/test.rs just_resource", r#"entity a;
+        action "Foo" appliesTo { resource: a, context: {}  };"#,
+    "fragment"),
+  ("cedar_schema/test.rs missing_applies_to_help", r#"namespace NS1 {
+            entity User, Resource;
+            action Read { principal: [User], resource: [Resource], context: { foo: String }};
+        }"#,
+    "syntax"),
+  ("cedar_schema/test.rs namespace_trailing_semicolon_help", r#"namespace NS1 {
+            entity User, Resource;
+            action Read appliesTo { principal: [User], resource: [Resource], context: { foo: String }};
+        };"#,
+    "syntax"),
+  ("cedar_schema/test.rs resource_only", r#"entity a;
+            action "Foo" appliesTo {
+                resource : [a]
+            };"#,
+    "fragment"),
+  ("cedar_schema/test.rs resources_only", r#"entity a;
+            entity b;
+            action "Foo" appliesTo {
+                resource : [a, b]
+            };"#,
+    "fragment"),
+  ("cedar_schema/test.rs principal_only", r#"entity a;
+            action "Foo" appliesTo {
+                principal: [a]
+            };"#,
+    "fragment"),
+  ("cedar_schema/test.rs principals_only", r#"entity a;
+            entity b;
+            action "Foo" appliesTo {
+                principal: [a, b]
+            };"#,
+    "fragment"),
+  ("cedar_schema/test.rs empty_principal", r#"entity a;
+            entity b;
+            action Foo appliesTo {
+                principal: [],
+                resource: [a, b]
+            };"#,
+    "fragment"),
+  ("cedar_schema/test.rs empty_resource", r#"entity a;
+            entity b;
+            action Foo appliesTo {
+                principal: [a, b],
+                resource: []
+            };"#,
+    "fragment"),
+  ("cedar_schema/test.rs both_targets", r#"entity a;
+            entity b;
+            entity c;
+            entity d;
+            action "Foo" appliesTo {
+                principal: [a, b],
+                resource: [c, d]
+            };"#,
+    "ok"),
+  ("cedar_schema/test.rs both_targets_flipped", r#"entity a;
+            entity b;
+            entity c;
+            entity d;
+            action "Foo" appliesTo {
+                resource: [c, d],
+                principal: [a, b]
+            };"#,
+    "ok"),
+  ("cedar_schema/test.rs duplicate_principal", r#"entity a;
+            entity b;
+            entity c;
+            entity d;
+            action "Foo" appliesTo {
+                principal: [a, b],
+                principal : [c]
+            };"#,
+    "fragment"),
+  ("cedar_schema/test.rs duplicate_resource", r#"entity a;
+            entity b;
+            entity c;
+            entity d;
+            action "Foo" appliesTo {
+                resource: [a, b],
+                resource: [c]
+            };"#,
+    "fragment"),
+  ("cedar_schema/test.rs context_is_common_type 1", r#"type empty = {};
+        entity E;
+        action "Foo" appliesTo {
+            context: empty,
+            principal: [E],
+            resource: [E]
+        };"#,
+    "ok"),
+  ("cedar_schema/test.rs context_is_common_type 2", r#"type flag = { value: __cedar::Bool };
+    action "Foo" appliesTo {
+        context: flag,
+        principal: [E],
+        resource: [E]
+    };"#,
+    "schema"),
+  ("cedar_schema/test.rs context_is_common_type 3", r#"namespace Bar { type empty = {}; }
+action "Foo" appliesTo {
+    context: Bar::empty,
+    principal: [E],
+    resource: [E]
+};"#,
+    "schema"),
+  ("cedar_schema/test.rs context_is_common_type 4", r#"namespace Bar { type flag = { value: Bool }; }
+namespace Baz {action "Foo" appliesTo {
+    context: Bar::flag,
+    principal: [E],
+    resource: [E]
+};}"#,
+    "schema"),
+  ("cedar_schema/test.rs context_is_common_type 5", r#"type authcontext = {
+            ip: ipaddr,
+            is_authenticated: Bool,
+            timestamp: Long
+        };
+        entity Ticket {
+          who: String,
+          operation: Long,
+          request: authcontext
+        };
+        action view appliesTo { context: authcontext, principal: [E], resource: [E] };
+        action upload appliesTo { context: authcontext, principal: [E], resource: [E]};"#,
+    "schema"),
+  ("cedar_schema/test.rs print_actions", r#"action "j";"#,
+    "ok"),
+  ("cedar_schema/test.rs fully_qualified_actions", r#"namespace NS1 {entity PrincipalEntity  = {  };
+        entity SystemEntity1  = {  };
+        entity SystemEntity2 in [SystemEntity1] = {  };
+        action "Group1" ;
+        }namespace NS2 {entity SystemEntity1 in [NS1::SystemEntity2] = {  };
+        action "Group1" in [NS1::Action::"Group1"];
+        action "Action1" in [Action::"Group1"]appliesTo {  principal: [NS1::PrincipalEntity],
+          resource: [NS2::SystemEntity1],
+          context: {  }
+        };
+        }"#,
+    "ok"),
+  ("cedar_schema/test.rs action_eid_invalid_escape", r#"namespace NS1 {entity PrincipalEntity  = {  };
+        entity SystemEntity1  = {  };
+        entity SystemEntity2 in [SystemEntity1] = {  };
+        action "Group1" ;
+        }namespace NS2 {entity SystemEntity1 in [NS1::SystemEntity2] = {  };
+        action "Group1" in [NS1::Action::"Group1"];
+        action "Action1" in [Action::"\6"]appliesTo {  principal: [NS1::PrincipalEntity],
+          resource: [NS2::SystemEntity1],
+          context: {  }
+        };
+        }"#,
+    "grammarAction"),
+  ("cedar_schema/test.rs test_github", r#"namespace GitHub {
+            entity User in [UserGroup,Team];
+            entity UserGroup in [UserGroup];
+            entity Repository {
+                readers: UserGroup,
+                triagers: UserGroup,
+                writers: UserGroup,
+                maintainers: UserGroup,
+                admins: UserGroup
+            };
+            entity Issue {
+                repo: Repository,
+                reporter: User
+            };
+            entity Org {
+                members: UserGroup,
+                owners: UserGroup,
+                memberOfTypes: UserGroup
+            };
+        }"#,
+    "schema"),
+  ("cedar_schema/test.rs test_doc_cloud", r#"namespace DocCloud {
+            entity User in [Group] {
+                personalGroup: Group,
+                blocked: Set<User>
+            };
+            entity Group in [DocumentShare] {
+                owner: User
+            };
+            entity Document {
+                owner: User,
+                isPrivate: Bool,
+                publicAccess: String,
+                viewACL: DocumentShare,
+                modifyACL: DocumentShare,
+                manageACL: DocumentShare
+            };
+            entity DocumentShare;
+            entity Public in [DocumentShare];
+            entity Drive;
+        }"#,
+    "ok"),
+  ("cedar_schema/test.rs simple_action", r#"entity A;
+        entity B;
+        action Foo appliesTo { principal : A, resource : B  };"#,
+    "ok"),
+  ("cedar_schema/test.rs tinytodo", r#"namespace TinyTodo {
+        entity Application {};
+        entity User in [Team, Application] {
+            location : String,
+            joblevel : Long
+        };
+        entity Team in [Team, Application];
+        entity List in [Application] {
+            owner : User,
+            name : String,
+            readers : Team,
+            editors : Team,
+            Tasks : Set<{ name : String, id : Long, state : String }>
+        };
+
+        action CreateList appliesTo {
+            principal : User,
+            resource : Application
+        };
+
+        action GetList appliesTo {
+            principal : User,
+            resource : Application
+        };
+
+        action UpdateList appliesTo {
+            principal : User,
+            resource : List
+        };
+
+        action DeleteList appliesTo {
+            principal : User,
+            resource : List
+        };
+
+        action GetLists appliesTo {
+            principal : User,
+            resource : Application
+        };
+
+        action CreateTask appliesTo {
+            principal : User,
+            resource : List
+        };
+
+        action UpdateTask appliesTo {
+            principal : User,
+            resource : List
+        };
+
+        action DeleteTask appliesTo {
+            principal : User,
+            resource : List
+        };
+
+        action EditShare appliesTo {
+            principal : User,
+            resource : List
+        };
+        }"#,
+    "ok"),
+  ("cedar_schema/test.rs simple_cross", r#"namespace AWS {
+            type Tag = {
+                key: String,
+                value: String
+            };
+        }
+
+        namespace Service {
+            entity Resource {
+                tag: AWS::Tag
+            };
+        }"#,
+    "ok"),
+  ("cedar_schema/test.rs use_reserved_namespace 1", r#"namespace __cedar {}"#,
+    "fragment"),
+  ("cedar_schema/test.rs use_reserved_namespace 2", r#"namespace __cedar::Foo {}"#,
+    "fragment"),
+  ("cedar_schema/test.rs duplicate_namespace", r#"namespace A {}
+          namespace A {}"#,
+    "fragment"),
+  ("cedar_schema/test.rs duplicate_actions 1", r#"action A;
+          action A appliesTo { context: {}};"#,
+    "fragment"),
+  ("cedar_schema/test.rs duplicate_actions 2", r#"action A;
+          action "A";"#,
+    "fragment"),
+  ("cedar_schema/test.rs duplicate_actions 3", r#"namespace Foo {
+          action A;
+          action "A";
+            };"#,
+    "syntax"),
+  ("cedar_schema/test.rs duplicate_actions 4", r#"namespace X { action A; }
+          action A;"#,
+    "schema"),
+  ("cedar_schema/test.rs duplicate_actions 5", r#"external action A;
+          action A;"#,
+    "fragment"),
+  ("cedar_schema/test.rs duplicate_actions 6", r#"external action A;
+          external action A;"#,
+    "fragment"),
+  ("cedar_schema/test.rs duplicate_actions 7", r#"external action A, A;"#,
+    "fragment"),
+  ("cedar_schema/test.rs duplicate_actions 8", r#"external action "A";
+          action A;"#,
+    "fragment"),
+  ("cedar_schema/test.rs duplicate_actions 9", r#"namespace X { external action A; }
+          action A;"#,
+    "schema"),
+  ("cedar_schema/test.rs duplicate_entity_types 1", r#"entity A;
+          entity A {};"#,
+    "fragment"),
+  ("cedar_schema/test.rs duplicate_entity_types 2", r#"entity A,A {};"#,
+    "fragment"),
+  ("cedar_schema/test.rs duplicate_entity_types 3", r#"namespace X { entity A; }
+          entity A {};"#,
+    "schema"),
+  ("cedar_schema/test.rs duplicate_entity_types 4", r#"external entity A;
+          entity A {};"#,
+    "fragment"),
+  ("cedar_schema/test.rs duplicate_entity_types 5", r#"external entity A;
+          external entity A;"#,
+    "fragment"),
+  ("cedar_schema/test.rs duplicate_entity_types 6", r#"external entity A,A;"#,
+    "fragment"),
+  ("cedar_schema/test.rs duplicate_entity_types 7", r#"namespace X { external entity A; }
+          entity A {};"#,
+    "schema"),
+  ("cedar_schema/test.rs duplicate_common_types 1", r#"type A = Bool;
+          type A = Long;"#,
+    "fragment"),
+  ("cedar_schema/test.rs duplicate_common_types 2", r#"namespace X { type A = Bool; }
+          type A = Long;"#,
+    "schema"),
+  ("cedar_schema/test.rs type_name_resolution_basic", r#"namespace Demo {
+            entity Host {
+              ip: ipaddr,
+              bandwidth: decimal,
+            };
+            entity String {
+              groups: Set<__cedar::String>,
+            };
+            type ipaddr = {
+              repr: String,
+              isV4: Bool,
+            };
+          }"#,
+    "ok"),
+  ("cedar_schema/test.rs type_name_cross_namespace", r#"namespace A {
+                entity B in [X::Y, A::C];
+                entity C;
+            }
+            namespace X {
+                entity Y;
+            }"#,
+    "ok"),
+  ("cedar_schema/test.rs type_name_resolution_empty_namespace", r#"type id = {
+            group: String,
+            name: String,
+          };
+
+          type email_address = {
+            id: String,
+            domain: String,
+          };
+
+          namespace Demo {
+            entity User {
+              name: id,
+              email: email_address,
+            };
+            entity email_address {
+              where: String,
+            };
+            // type id = String; // this would create another shadowing error, common shadowing common
+          }"#,
+    "schema"),
+  ("cedar_schema/test.rs type_name_resolution_cross_namespace 1", r#"namespace A {
+                entity B in [A::C] = {
+                    foo?: X::Y,
+                };
+                entity C;
+            }
+            namespace X {
+                type Y = Bool;
+                entity Y;
+            }"#,
+    "ok"),
+  ("cedar_schema/test.rs type_name_resolution_cross_namespace 2", r#"namespace A {
+                entity B in [A::C] = {
+                    foo?: X::Y,
+                };
+                entity C;
+            }
+            namespace X {
+                type Y = X::Z;
+                entity Z;
+            }"#,
+    "ok"),
+  ("cedar_schema/test.rs entity_named_namespace", r#"entity namespace = {};
+        entity Foo in [namespace] = {};"#,
+    "ok"),
+  ("cedar_schema/test.rs entity_named_in", r#"entity in = {};
+        entity Foo in [in] = {};"#,
+    "grammarAction"),
+  ("cedar_schema/test.rs entity_named_set", r#"entity Set = {};
+        entity Foo in [Set] = {};"#,
+    "ok"),
+  ("cedar_schema/test.rs entity_named_applies_to", r#"entity appliesTo = {};
+        entity Foo in [appliesTo] = {};"#,
+    "ok"),
+  ("cedar_schema/test.rs entity_named_principal", r#"entity principal = {};
+        entity Foo in [principal ] = {};"#,
+    "ok"),
+  ("cedar_schema/test.rs entity_named_resource", r#"entity resource= {};
+        entity Foo in [resource] = {};"#,
+    "ok"),
+  ("cedar_schema/test.rs entity_named_action", r#"entity action= {};
+        entity Foo in [action] = {};"#,
+    "ok"),
+  ("cedar_schema/test.rs entity_named_context", r#"entity context= {};
+        entity Foo in [context] = {};"#,
+    "ok"),
+  ("cedar_schema/test.rs entity_named_attributes", r#"entity attributes= {};
+        entity Foo in [attributes] = {};"#,
+    "ok"),
+  ("cedar_schema/test.rs entity_named_bool", r#"entity Bool= {};
+        entity Foo in [Bool] = {};"#,
+    "ok"),
+  ("cedar_schema/test.rs entity_named_long", r#"entity Long= {};
+        entity Foo in [Long] = {};"#,
+    "ok"),
+  ("cedar_schema/test.rs entity_named_string", r#"entity String= {};
+        entity Foo in [String] = {};"#,
+    "ok"),
+  ("cedar_schema/test.rs entity_named_if", r#"entity if = {};
+        entity Foo in [if] = {};"#,
+    "grammarAction"),
+  ("cedar_schema/test.rs entity_named_like", r#"entity like = {};
+        entity Foo in [like] = {};"#,
+    "grammarAction"),
+  ("cedar_schema/test.rs entity_named_true", r#"entity true = {};
+        entity Foo in [true] = {};"#,
+    "grammarAction"),
+  ("cedar_schema/test.rs entity_named_false", r#"entity false = {};
+        entity Foo in [false] = {};"#,
+    "grammarAction"),
+  ("cedar_schema/test.rs entity_named_has", r#"entity has = {};
+        entity Foo in [has] = {};"#,
+    "grammarAction"),
+  ("cedar_schema/test.rs multiple_principal_decls 1", r#"entity foo;
+        action a appliesTo { principal: A, principal: A };"#,
+    "fragment"),
+  ("cedar_schema/test.rs multiple_principal_decls 2", r#"entity foo;
+        action a appliesTo { principal: A, resource: B, principal: A };"#,
+    "fragment"),
+  ("cedar_schema/test.rs multiple_resource_decls 1", r#"entity foo;
+        action a appliesTo { resource: A, resource: A };"#,
+    "fragment"),
+  ("cedar_schema/test.rs multiple_resource_decls 2", r#"entity foo;
+        action a appliesTo { resource: A, principal: B, resource: A };"#,
+    "fragment"),
+  ("cedar_schema/test.rs multiple_context_decls 1", r#"entity foo;
+        action a appliesTo { context: A, context: A };"#,
+    "fragment"),
+  ("cedar_schema/test.rs multiple_context_decls 2", r#"entity foo;
+        action a appliesTo { principal: C, context: A, context: A };"#,
+    "fragment"),
+  ("cedar_schema/test.rs multiple_context_decls 3", r#"entity foo;
+        action a appliesTo { resource: C, context: A, context: A };"#,
+    "fragment"),
+  ("cedar_schema/test.rs reserved_namespace 1", r#"namespace __cedar {
+                entity foo;
+            }"#,
+    "fragment"),
+  ("cedar_schema/test.rs reserved_namespace 2", r#"namespace __cedar::A {
+                entity foo;
+            }"#,
+    "fragment"),
+  ("cedar_schema/test.rs reserved_namespace 3", r#"entity __cedar;"#,
+    "fragment"),
+  ("cedar_schema/test.rs reserved_json_schema_keyword_empty_namespace 1", r#"type Entity = Long;"#,
+    "fragment"),
+  ("cedar_schema/test.rs reserved_json_schema_keyword_empty_namespace 2", r#"type Extension = Long;"#,
+    "fragment"),
+  ("cedar_schema/test.rs reserved_json_schema_keyword_empty_namespace 3", r#"type Set = Long;"#,
+    "fragment"),
+  ("cedar_schema/test.rs reserved_json_schema_keyword_empty_namespace 4", r#"type Record = Long;"#,
+    "fragment"),
+  ("cedar_schema/test.rs reserved_json_schema_keyword_nonempty_namespace 1", r#"namespace NS {
+               type Entity = Long;
+            }"#,
+    "fragment"),
+  ("cedar_schema/test.rs reserved_json_schema_keyword_nonempty_namespace 2", r#"namespace NS {
+               type Extension = Long;
+            }"#,
+    "fragment"),
+  ("cedar_schema/test.rs reserved_json_schema_keyword_nonempty_namespace 3", r#"namespace NS {
+               type Set = Long;
+            }"#,
+    "fragment"),
+  ("cedar_schema/test.rs reserved_json_schema_keyword_nonempty_namespace 4", r#"namespace NS {
+               type Record = Long;
+            }"#,
+    "fragment"),
+  ("cedar_schema/test.rs enumerated_entity_types 1", r#"entity Fruits enum ["🍍", "🥭", "🥝"];"#,
+    "ok"),
+  ("cedar_schema/test.rs enumerated_entity_types 2", r#"entity enum enum ["enum"];"#,
+    "ok"),
+  ("cedar_schema/test.rs basic 1", r#"type a = b;
+        type b = Long;
+        entity foo {
+            a: a,
+        };"#,
+    "ok"),
+  ("cedar_schema/test.rs basic 2", r#"type a = b;
+        type b = c;
+        type c = Long;
+        entity foo {
+            a: a,
+        };"#,
+    "ok"),
+  ("cedar_schema/test.rs basic 3", r#"namespace A {
+            type a = b;
+            type b = c;
+            type c = B::a;
+            entity foo {
+                a: a,
+            };
+        }
+        namespace B {
+            type a = Long;
+        }"#,
+    "ok"),
+  ("cedar_schema/test.rs set 1", r#"type a = Set<b>;
+        type b = Long;
+        entity foo {
+            a: a,
+        };"#,
+    "ok"),
+  ("cedar_schema/test.rs set 2", r#"type a = Set<b>;
+        type b = c;
+        type c = Long;
+        entity foo {
+            a: a,
+        };"#,
+    "ok"),
+  ("cedar_schema/test.rs set 3", r#"namespace A {
+            type a = Set<b>;
+            type b = c;
+            type c = B::a;
+            entity foo {
+                a: a,
+            };
+        }
+        namespace B {
+            type a = Set<Long>;
+        }"#,
+    "ok"),
+  ("cedar_schema/test.rs record 1", r#"type a = {a: b};
+        type b = Long;
+        entity foo {
+            a: a,
+        };"#,
+    "ok"),
+  ("cedar_schema/test.rs record 2", r#"type a = {a: b};
+        type b = c;
+        type c = Long;
+        entity foo {
+            a: a,
+        };"#,
+    "ok"),
+  ("cedar_schema/test.rs record 3", r#"namespace A {
+            type a = {a: b};
+            type b = c;
+            type c = B::a;
+            entity foo {
+                a: a,
+            };
+        }
+        namespace B {
+            type a = Set<Long>;
+        }"#,
+    "ok"),
+  ("cedar_schema/test.rs cycles 1", r#"namespace A {
+            type a = {a: b};
+            type b = c;
+            type c = B::a;
+            entity foo {
+                a: a,
+            };
+        }
+        namespace B {
+            type a = A::b;
+        }"#,
+    "schema"),
+  ("cedar_schema/test.rs cycles 2", r#"namespace A {
+            type a = {a: b};
+            type b = c;
+            type c = B::a;
+            entity foo {
+                a: a,
+            };
+        }
+        namespace B {
+            type a = A::a;
+        }"#,
+    "schema"),
+  ("cedar_schema/test.rs cycles 3", r#"namespace A {
+            type a = B::a;
+            entity foo {
+                a: a,
+            };
+        }
+        namespace B {
+            type a = C::a;
+        }
+        namespace C {
+            type a = A::a;
+        }"#,
+    "schema"),
+  ("cedar_schema/test.rs no_keys", r#"@doc("This entity defines our central user type")
+entity User {
+    @manager
+    manager : User,
+    @team
+    team : String
+};"#,
+    "ok"),
+  ("cedar_schema/test.rs duplicate_keys", r#"@doc("This entity defines our central user type")
+        @doc
+entity User {
+    @manager
+    manager : User,
+    @team
+    team : String
+};"#,
+    "grammarAction"),
+  ("cedar_schema/test.rs rfc_examples 1", r#"@doc("This entity defines our central user type")
+entity User {
+    manager : User,
+    team : String
+};"#,
+    "ok"),
+  ("cedar_schema/test.rs rfc_examples 2", r#"@doc("this is namespace foo")
+        namespace foo {
+@doc("This entity defines our central user type")
+entity User {
+    manager : User,
+    team : String
+};
+    }"#,
+    "ok"),
+  ("cedar_schema/test.rs rfc_examples 3", r#"@doc("This entity defines our central user type")
+entity User {
+    manager : User,
+
+    @doc("Which team user belongs to")
+    @docLink("https://schemaDocs.example.com/User/team")
+    team : String
+};"#,
+    "ok"),
+  ("cedar_schema/test.rs rfc_examples 4", r#"@doc("this is the namespace")
+namespace TinyTodo {
+    @doc("a common type representing a task")
+    type Task = {
+        "id": Long,
+        "name": String,
+        "state": String,
+    };
+    @doc("a common type representing a set of tasks")
+    type Tasks = Set<Task>;
+
+    @doc1("an entity type representing a list")
+    @doc2("any entity type is a child of type `Application`")
+    entity List in [Application] = {
+        @doc("editors of a list")
+        "editors": Team,
+        "name": String,
+        "owner": User,
+        @doc("readers of a list")
+        "readers": Team,
+        "tasks": Tasks,
+    };
+
+    @doc("actions that a user can operate on a list")
+    action DeleteList, GetList, UpdateList appliesTo {
+        principal: [User],
+        resource: [List]
+    };
+}"#,
+    "schema"),
+  ("cedar_schema/test.rs entity_named_external", r#"entity external = {};
+        entity Foo in [external] = {};"#,
+    "ok"),
+  ("cedar_schema/test.rs external_entity_types", r#"external entity G;
+        external entity F in [G];
+        @doc("declared here")
+        external entity H;"#,
+    "external"),
+  ("cedar_schema/test.rs external_actions", r#"external action WriteActions;
+        external action DeleteActions in WriteActions;"#,
+    "external"),
+  ("cedar_schema/test.rs external_parent_is_an_entity_type_despite_a_common_type_of_that_name", r#"entity G;
+        type G = Long;
+        external entity F in G;
+        entity E in G;"#,
+    "external"),
+  ("cedar_schema/test.rs external_entity_type_reaches_validator_schema 1", r#"external entity B;"#,
+    "external"),
+  ("cedar_schema/test.rs external_entity_type_reaches_validator_schema 2", r#"external entity B;
+        entity A in [B] { b: B };"#,
+    "external"),
+  ("cedar_schema/test.rs external_action_reaches_validator_schema 1", r#"external action a;"#,
+    "external"),
+  ("cedar_schema/test.rs external_action_reaches_validator_schema 2", r#"external action a;
+        action b in a;"#,
+    "external"),
+  ("cedar_schema/test.rs defined_action_without_applies_to", r#"action a;"#,
+    "ok"),
+  ("cedar_schema/test.rs schema_completeness 1", r#"entity Color enum ["red"];
+            entity User in [Color] { name: String } tags String;
+            action view appliesTo { principal: [User], resource: [User] };"#,
+    "ok"),
+  ("cedar_schema/test.rs schema_completeness 2", r#"external entity A;
+                entity A;"#,
+    "fragment"),
+  ("cedar_schema/test.rs unresolved_declarations_and_check_complete", r#"external entity B;
+            external entity A;
+            entity Defined;
+            entity Color enum ["red"];
+            external action z;
+            external action a;
+            action defined appliesTo { principal: [Defined], resource: [Defined] };"#,
+    "external"),
+  ("cedar_schema/test.rs external_decl_with_dangling_parent 1", r#"external entity A in [Undeclared];"#,
+    "schema"),
+  ("cedar_schema/test.rs external_decl_with_dangling_parent 2", r#"entity A in [Undeclared];"#,
+    "schema"),
+  ("cedar_schema/test.rs external_decl_with_dangling_parent 3", r#"external action a in undeclared;"#,
+    "schema"),
+  ("schema.rs schema 1", r#"type Task = {
+    "id": Long,
+    "name": String,
+    "state": String,
+};
+
+type Tasks = Set<Task>;
+entity List in [Application] = {
+  "editors": Team,
+  "name": String,
+  "owner": User,
+  "readers": Team,
+  "tasks": Tasks,
+};
+entity Application;
+entity User in [Team, Application] = {
+  "joblevel": Long,
+  "location": String,
+};
+
+entity CoolList;
+
+entity Team in [Team, Application];
+
+action Read, Write, Create;
+
+action DeleteList, EditShare, UpdateList, CreateTask, UpdateTask, DeleteTask in Write appliesTo {
+    principal: [User],
+    resource : [List]
+};
+
+action GetList in Read appliesTo {
+    principal : [User],
+    resource : [List, CoolList]
+};
+
+action GetLists in Read appliesTo {
+    principal : [User],
+    resource : [Application]
+};
+
+action CreateList in Create appliesTo {
+    principal : [User],
+    resource : [Application]
+};"#,
+    "ok"),
+  ("schema.rs schema 2", r#"namespace Foo {
+        type Task = {
+    "id": Long,
+    "name": String,
+    "state": String,
+};
+
+type Tasks = Set<Task>;
+entity List in [Application] = {
+  "editors": Team,
+  "name": String,
+  "owner": User,
+  "readers": Team,
+  "tasks": Tasks,
+};
+entity Application;
+entity User in [Team, Application] = {
+  "joblevel": Long,
+  "location": String,
+};
+
+entity CoolList;
+
+entity Team in [Team, Application];
+
+action Read, Write, Create;
+
+action DeleteList, EditShare, UpdateList, CreateTask, UpdateTask, DeleteTask in Write appliesTo {
+    principal: [User],
+    resource : [List]
+};
+
+action GetList in Read appliesTo {
+    principal : [User],
+    resource : [List, CoolList]
+};
+
+action GetLists in Read appliesTo {
+    principal : [User],
+    resource : [Application]
+};
+
+action CreateList in Create appliesTo {
+    principal : [User],
+    resource : [Application]
+};
+    }"#,
+    "ok"),
+  ("schema.rs attr_named_tags", r#"entity E { tags: Set<{key: String, value: Set<String>}> };"#,
+    "ok"),
+  ("schema.rs common_common_conflict", r#"type T = String;
+            namespace NS {
+                type T = String;
+                entity User { t: T };
+            }"#,
+    "schema"),
+  ("schema.rs entity_entity_conflict 1", r#"entity T in T { foo: String };
+            namespace NS {
+                entity T { bar: String };
+                entity User { t: T };
+            }"#,
+    "schema"),
+  ("schema.rs entity_entity_conflict 2", r#"entity T { foo: String };
+            namespace NS {
+                entity T { bar: String };
+            }"#,
+    "schema"),
+  ("schema.rs common_entity_conflict", r#"entity T in T { foo: String };
+            namespace NS {
+                type T = String;
+                entity User { t: T };
+            }"#,
+    "schema"),
+  ("schema.rs entity_common_conflict", r#"type T = String;
+            namespace NS {
+                entity T in T { foo: String };
+                entity User { t: T };
+            }"#,
+    "schema"),
+  ("schema.rs action_action_conflict", r#"action A;
+            namespace NS {
+                action A;
+            }"#,
+    "schema"),
+  ("schema.rs action_common_conflict", r#"action A;
+            action B; // same name as a common type in same (empty) namespace
+            action C; // same name as a common type in different (nonempty) namespace
+            type B = String;
+            type E = String;
+            namespace NS1 {
+                type C = String;
+                entity User { b: B, c: C, e: E };
+            }
+            namespace NS2 {
+                type D = String;
+                action D; // same name as a common type in same (nonempty) namespace
+                action E; // same name as a common type in different (empty) namespace
+                entity User { b: B, d: D, e: E };
+            }"#,
+    "ok"),
+  ("schema.rs action_entity_conflict", r#"action A;
+            action B; // same name as an entity type in same (empty) namespace
+            action C; // same name as an entity type in different (nonempty) namespace
+            entity B;
+            entity E;
+            namespace NS1 {
+                entity C;
+                entity User { b: B, c: C, e: E };
+            }
+            namespace NS2 {
+                entity D;
+                action D; // same name as an entity type in same (nonempty) namespace
+                action E; // same name as an entity type in different (empty) namespace
+                entity User { b: B, d: D, e: E };
+            }"#,
+    "ok"),
+  ("schema.rs common_shadowing_entity_same_namespace", r#"entity T;
+            type T = Bool; // works in the empty namespace
+            namespace NS {
+                entity E;
+                type E = Bool; // works in a nonempty namespace
+            }"#,
+    "ok"),
+  ("schema.rs common_shadowing_primitive 1", r#"type String = Long;
+            entity E {
+                a: String,
+                b: __cedar::String,
+                c: Long,
+                d: __cedar::Long,
+            };
+            namespace NS {
+                type Bool = Long;
+                entity F {
+                    a: Bool,
+                    b: __cedar::Bool,
+                    c: Long,
+                    d: __cedar::Long,
+                };
+            }"#,
+    "fragment"),
+  ("schema.rs common_shadowing_primitive 2", r#"type _String = Long;
+            entity E {
+                a: _String,
+                b: __cedar::String,
+                c: Long,
+                d: __cedar::Long,
+            };
+            namespace NS {
+                type _Bool = Long;
+                entity F {
+                    a: _Bool,
+                    b: __cedar::Bool,
+                    c: Long,
+                    d: __cedar::Long,
+                };
+            }"#,
+    "ok"),
+  ("schema.rs common_shadowing_extension", r#"type ipaddr = Long;
+            entity E {
+                a: ipaddr,
+                b: __cedar::ipaddr,
+                c: Long,
+                d: __cedar::Long,
+            };
+            namespace NS {
+                type decimal = Long;
+                entity F {
+                    a: decimal,
+                    b: __cedar::decimal,
+                    c: Long,
+                    d: __cedar::Long,
+                };
+            }"#,
+    "ok"),
+  ("schema.rs entity_shadowing_primitive", r#"entity String;
+            entity E {
+                a: String,
+                b: __cedar::String,
+            };
+            namespace NS {
+                entity Bool;
+                entity F {
+                    a: Bool,
+                    b: __cedar::Bool,
+                };
+            }"#,
+    "ok"),
+  ("schema.rs entity_shadowing_extension", r#"entity ipaddr;
+            entity E {
+                a: ipaddr,
+                b: __cedar::ipaddr,
+            };
+            namespace NS {
+                entity decimal;
+                entity F {
+                    a: decimal,
+                    b: __cedar::decimal,
+                };
+            }"#,
+    "ok"),
+  ("schema.rs cedar_syntax_tags", r#"entity User = {
+            jobLevel: Long,
+          } tags Set<String>;
+          entity Document = {
+            owner: User,
+          } tags Set<String>;"#,
+    "ok"),
+  ("schema.rs other_tag_types", r#"entity E;
+            type Blah = {
+                foo: Long,
+                bar: Set<E>,
+            };
+            entity Foo1 in E {
+                bool: Bool,
+            } tags Bool;
+            entity Foo2 in E {
+                bool: Bool,
+            } tags { bool: Bool };
+            entity Foo3 in E tags E;
+            entity Foo4 in E tags Set<E>;
+            entity Foo5 in E tags { a: String, b: Long };
+            entity Foo6 in E tags Blah;
+            entity Foo7 in E tags Set<Set<{a: Blah}>>;
+            entity Foo8 in E tags Foo7;"#,
+    "ok"),
+  ("schema.rs invalid_tags", r#"entity E tags Undef;"#,
+    "schema")
+]
+
+/-- Builds the text of a schema from the wrapper `scene` and the declaration `use`, by replacing `#`
+in the wrapper with `use`. -/
+private def fillScene (scene use : String) : String :=
+  String.intercalate use (scene.splitOn "#")
+
+/-- The text of the schema of the case that has the wrapper `scene` and the position `pos`. A case
+whose wrapper is empty is the position itself. -/
+private def matrixText (scene pos : String) : String :=
+  let p := (positions.lookup pos).getD ""
+  if scene == "" then p else fillScene ((sceneTemplates.lookup scene).getD "") p
+
+def testsForResolveKinds : TestSuite IO :=
+  suite "Cedar.Api.Schema.fromCedarStr?: kind of result"
+    (resolveKindCases.map fun (name, src, expected) => testResolveKind name src expected)
+
+def testsForMatrix : TestSuite IO :=
+  suite "Cedar.Api.Schema.fromCedarStr?: scope of a type name"
+    (matrixCases.map fun (name, scene, pos, ok) =>
+      testResolveKind s!"schema/test_579.rs {name}" (matrixText scene pos) (if ok then "ok" else "schema"))
+
+section Entries
+
+open Cedar.Validation (CedarType Qualified BoolType ExtType Schema RecordType)
+open Cedar.Data (Map Set)
+
+/-- The entity type with the name `n`, whose segments are separated by `::`. -/
+private def ety (n : String) : Cedar.Spec.EntityType :=
+  let parts := n.splitOn "::"
+  ⟨parts.getLast!, parts.dropLast⟩
+
+/-- The action `id` of the entity type `ty`. -/
+private def act (ty id : String) : EntityUID := ⟨ety ty, id⟩
+
+private def schemaOf (src : String) : Option Schema := (Cedar.Api.Schema.fromCedarStr? src).toOption
+
+private def req (t : CedarType) : Qualified CedarType := .required t
+private def opt (t : CedarType) : Qualified CedarType := .optional t
+private def recT (as : List (String × Qualified CedarType)) : CedarType := .record (Map.make as)
+private def entT (n : String) : CedarType := .entity (ety n)
+
+private def ancestorsOf (src ty : String) : Option (List String) :=
+  (schemaOf src).bind fun s => (s.ets.find? (ety ty)).map fun e => e.ancestors.toList.map toString
+
+private def attrsOf (src ty : String) : Option RecordType :=
+  (schemaOf src).bind fun s => (s.ets.find? (ety ty)).map (·.attrs)
+
+private def tagsOf (src ty : String) : Option (Option CedarType) :=
+  (schemaOf src).bind fun s => (s.ets.find? (ety ty)).map (·.tags?)
+
+private def choicesOf (src ty : String) : Option (List String) :=
+  (schemaOf src).bind fun s => (s.ets.find? (ety ty)).bind fun
+    | .enum cs => some cs.toList
+    | .standard _ => none
+
+/-- The principal types, the resource types and the ancestors of the action `a`, as strings. -/
+private def actionOf (src : String) (a : EntityUID) :
+    Option (List String × List String × List String) :=
+  (schemaOf src).bind fun s => (s.acts.find? a).map fun e =>
+    (e.appliesToPrincipal.toList.map toString, e.appliesToResource.toList.map toString,
+     e.ancestors.toList.map toString)
+
+private def contextOf (src : String) (a : EntityUID) : Option RecordType :=
+  (schemaOf src).bind fun s => (s.acts.find? a).map (·.context)
+
+private def testAncestors (name src ty : String) (expected : List String) : TestCase IO :=
+  test s!"ancestors of {ty}: {name}" ⟨λ _ => checkEq (ancestorsOf src ty) (some expected)⟩
+
+private def testAttrs (name src ty : String) (expected : List (String × Qualified CedarType)) :
+    TestCase IO :=
+  test s!"attributes of {ty}: {name}" ⟨λ _ => checkEq (attrsOf src ty) (some (Map.make expected))⟩
+
+private def testAction (name src : String) (a : EntityUID)
+    (expected : List String × List String × List String) : TestCase IO :=
+  test s!"action {a}: {name}" ⟨λ _ => checkEq (actionOf src a) (some expected)⟩
+
+private def testContext (name src : String) (a : EntityUID)
+    (expected : List (String × Qualified CedarType)) : TestCase IO :=
+  test s!"context of {a}: {name}" ⟨λ _ => checkEq (contextOf src a) (some (Map.make expected))⟩
+
+/-- The entry of a `Schema` that some texts are read as. -/
+private def entryCases : List (TestCase IO) := [
+  testAncestors "ancestors are closed" "entity A in [B]; entity B in [C]; entity C;" "A" ["B", "C"],
+  testAncestors "a type that has no parents" "entity A in [B]; entity B in [C]; entity C;" "C" [],
+  testAncestors "a cycle of parents gives the type itself as an ancestor"
+    "entity A in [B]; entity B in [A];" "A" ["A", "B"],
+  testAncestors "a type that is its own parent" "entity E in [E];" "E" ["E"],
+  testAncestors "a parent in another namespace"
+    "namespace A { entity B in [X::Y, A::C]; entity C; } namespace X { entity Y; }" "A::B"
+    ["A::C", "X::Y"],
+  testAncestors "a parent in the empty namespace" "entity E; namespace B { entity F in [E]; }" "B::F"
+    ["E"],
+  testAncestors "a parent that is an enumerated entity type"
+    "entity E enum [\"a\"]; entity F in [E];" "F" ["E"],
+  test "an enumerated entity type has a set of choices" ⟨λ _ =>
+    checkEq (choicesOf "entity E enum [\"b\", \"a\", \"b\"];" "E") (some ["a", "b"])⟩,
+  test "the entity type Action of the actions is not an entity type of the schema" ⟨λ _ =>
+    checkEq ((schemaOf "action a;").map (·.ets.size)) (some 0)⟩,
+  test "an entity type has tags" ⟨λ _ =>
+    checkEq (tagsOf "entity E tags Set<String>;" "E") (some (some (.set .string)))⟩,
+  test "an entity type has no tags" ⟨λ _ => checkEq (tagsOf "entity E;" "E") (some none)⟩,
+  testAttrs "a common type is inlined"
+    "type T = { a: Long, b?: Set<String> }; entity E { t: T, u: Bool };" "E"
+    [("t", req (recT [("a", req .int), ("b", opt (.set .string))])), ("u", req (.bool .anyBool))],
+  testAttrs "a chain of common types" "type a = b; type b = c; type c = Long; entity foo { a: a };"
+    "foo" [("a", req .int)],
+  testAttrs "a chain of common types through a namespace"
+    "namespace A { type a = b; type b = c; type c = B::a; entity foo { a: a }; } namespace B { type a = Long; }"
+    "A::foo" [("a", req .int)],
+  testAttrs "a common type that refers to a set of a common type"
+    "type a = Set<b>; type b = Long; entity foo { a: a };" "foo" [("a", req (.set .int))],
+  testAttrs "a record in a record" "entity E { a: Set<{ b: Set<Long> }> };" "E"
+    [("a", req (.set (recT [("b", req (.set .int))])))],
+  testAttrs "the extension types" "entity E { a: ipaddr, b: decimal, c: datetime, d: duration };" "E"
+    [("a", req (.ext .ipAddr)), ("b", req (.ext .decimal)), ("c", req (.ext .datetime)),
+     ("d", req (.ext .duration))],
+  testAttrs "an entity type that refers to itself" "entity A { x: A };" "A" [("x", req (entT "A"))],
+  testAttrs "Action is the type of the actions of the namespace" "action a; entity E { x: Action };" "E"
+    [("x", req (entT "Action"))],
+  testAttrs "a declaration of a namespace replaces the builtin type of the same name in the namespace"
+    "namespace Demo { entity Host { ip: ipaddr, bandwidth: decimal }; entity String { groups: Set<__cedar::String> }; type ipaddr = { repr: String, isV4: Bool }; }"
+    "Demo::Host"
+    [("bandwidth", req (.ext .decimal)),
+     ("ip", req (recT [("isV4", req (.bool .anyBool)), ("repr", req (entT "Demo::String"))]))],
+  testAttrs "an entity type named String in the empty namespace"
+    "entity String; entity E { a: String, b: __cedar::String };" "E"
+    [("a", req (entT "String")), ("b", req .string)],
+  testAttrs "a common type named like a builtin type, in the empty namespace"
+    "type ipaddr = Long; entity E { a: ipaddr, b: __cedar::ipaddr, c: Long };" "E"
+    [("a", req .int), ("b", req (.ext .ipAddr)), ("c", req .int)],
+  testAttrs "a common type is preferred to an entity type of the same name"
+    "namespace A { entity B in [A::C] = { foo?: X::Y }; entity C; } namespace X { type Y = Bool; entity Y; }"
+    "A::B" [("foo", opt (.bool .anyBool))],
+  testAttrs "a common type that is an entity type"
+    "namespace A { entity B in [A::C] = { foo?: X::Y }; entity C; } namespace X { type Y = X::Z; entity Z; }"
+    "A::B" [("foo", opt (entT "X::Z"))],
+  testAttrs "a name that the current namespace does not declare is read in the empty namespace"
+    "entity Y; type Z = Long; namespace N { entity E { a: Y, b: Z }; }" "N::E"
+    [("a", req (entT "Y")), ("b", req .int)],
+  testAttrs "the name of an attribute is a string"
+    "entity E { \"a b\": Long, \"c\\x41\": Bool };" "E"
+    [("a b", req .int), ("cA", req (.bool .anyBool))],
+  testAction "an action without appliesTo" "action a;" (act "Action" "a") ([], [], []),
+  testAction "an action with principals, resources and a parent"
+    "entity U, V, R; action p; action a in [p] appliesTo { principal: [V, U], resource: R };"
+    (act "Action" "a") (["U", "V"], ["R"], ["Action::\"p\""]),
+  testAction "the ancestors of an action are closed" "action a; action b in [a]; action c in [b];"
+    (act "Action" "c") ([], [], ["Action::\"a\"", "Action::\"b\""]),
+  testAction "a parent in the namespace of the action" "namespace N { action a; action b in [a]; }"
+    (act "N::Action" "b") ([], [], ["N::Action::\"a\""]),
+  testAction "a parent in the empty namespace" "action a; namespace N { action b in [a]; }"
+    (act "N::Action" "b") ([], [], ["Action::\"a\""]),
+  testAction "a parent in another namespace"
+    "namespace N { action a; } namespace M { action b in [N::Action::\"a\"]; }"
+    (act "M::Action" "b") ([], [], ["N::Action::\"a\""]),
+  testAction "the principal and resource types are resolved in the namespace of the action"
+    "entity Q; namespace N { entity P; entity R; action a appliesTo { principal: [P, Q], resource: [R] }; }"
+    (act "N::Action" "a") (["N::P", "Q"], ["N::R"], []),
+  testContext "the context is a record" "entity P; action a appliesTo { principal: P, resource: P, context: { x: Long } };"
+    (act "Action" "a") [("x", req .int)],
+  testContext "the context is a common type"
+    "type T = { x: Long }; type U = T; entity P; action a appliesTo { principal: P, resource: P, context: U };"
+    (act "Action" "a") [("x", req .int)],
+  testContext "the context is a common type of another namespace"
+    "namespace Bar { type flag = { value: Bool }; } entity E; namespace Baz { action a appliesTo { context: Bar::flag, principal: [E], resource: [E] }; }"
+    (act "Baz::Action" "a") [("value", req (.bool .anyBool))]
+]
+
+def testsForEntries : TestSuite IO := suite "Cedar.Api.Schema.fromCedarStr?: entries" entryCases
+
+end Entries
+
+----- Partial schemas and files -----
+
+open Cedar.Validation in
+private def partialOf (src : String) : Option PartialSchema := (parseSchema src).toOption
+
+open Cedar.Validation in
+def testsForPartial : TestSuite IO :=
+  let src := "external entity B; external entity A in [B]; entity C in [A]; external action a; action b in [a];"
+  suite "Cedar.Frontend.SchemaText.parseSchema: external declarations" [
+    test "an external declaration gives an external entry" ⟨λ _ =>
+      checkEq ((partialOf src).map fun p =>
+        (p.ets.toList.map fun (n, e) => (toString n, e.isExternal, e.ancestors.toList.map toString)))
+        (some [("A", true, ["B"]), ("B", true, []), ("C", false, ["A", "B"])])⟩,
+    test "an external action gives an external entry" ⟨λ _ =>
+      checkEq ((partialOf src).map fun p =>
+        (p.acts.toList.map fun (u, e) => (toString u, e.isExternal, e.ancestors.toList.map toString)))
+        (some [("Action::\"a\"", true, []), ("Action::\"b\"", false, ["Action::\"a\""])])⟩,
+    test "a schema with an external declaration is not a Schema" ⟨λ _ =>
+      checkEq (resolveKind src) "external"⟩,
+    test "a schema without an external declaration is complete" ⟨λ _ =>
+      checkEq ((partialOf "entity A; action a;").map (·.isComplete)) (some true)⟩
+  ]
+
+/-- Reads the file `example.cedarschema` and checks that it is accepted, with the entries of the
+entity types and the action that it declares. -/
+def testsForFile : TestSuite IO :=
+  suite "Cedar.Api.Schema.fromCedarStr?: example.cedarschema" [
+    test "example.cedarschema" ⟨λ _ => do
+      let src ← IO.FS.readFile ("UnitTest" / "SchemaText-test-data" / "example.cedarschema")
+      let r := Cedar.Api.Schema.fromCedarStr? src
+      match r with
+      | .error e => return .error s!"rejected: {repr e}"
+      | .ok s =>
+        let ets := s.ets.toList.map fun (n, _) => toString n
+        let acts := s.acts.toList.map fun (u, _) => toString u
+        checkEq (ets, acts) (["Ns::Resource", "TopLevel", "Ns::User"], ["Ns::Action::\"get\""])⟩
+  ]
+
+def tests : List (TestSuite IO) :=
+  [testsForKinds, testsForFragments, testsForSize, testsForResolveKinds, testsForMatrix,
+   testsForEntries, testsForPartial, testsForFile]
 
 end UnitTest.SchemaText
