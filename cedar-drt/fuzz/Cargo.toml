@@ -13,6 +13,7 @@ cedar-drt = { path = "..", version = "4.4.0" }
 cedar-lean-ffi = { path = "../../cedar-lean-ffi", version = "4.4.0" }
 
 cedar-policy = { version = "4.4.0", features = [
+    "cedar-entity-syntax",
     "permissive-validate",
     "entity-manifest",
     "tpe",
@@ -390,6 +391,12 @@ doc = false
 [[bin]]
 name = "entities-json-parse-drt"
 path = "fuzz_targets/entities-json-parse-drt.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "entities-cedar-parse-drt"
+path = "fuzz_targets/entities-cedar-parse-drt.rs"
 test = false
 doc = false
 

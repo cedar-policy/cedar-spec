@@ -19,6 +19,7 @@ pub use libfuzzer_sys::fuzz_target;
 pub mod abac;
 pub mod arbitrary_json;
 pub mod entity_graph;
+pub mod entity_text;
 pub mod json_text;
 pub mod partial_schema;
 pub mod props;

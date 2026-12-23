@@ -144,6 +144,7 @@ def refType? (declared : List Name) (ns path : List String) : Option Name :=
     else some qualified
   | _ => mkType? path
 
+/-- The entity type declared by `d` in the namespace `ns`, or `none` if it is not a valid name. -/
 def declaredType? (ns : List String) (d : Decl) : Option Name :=
   declType? ns d.ref.path
 
@@ -155,20 +156,24 @@ def declaredTypes (doc : Document) : List Name :=
 
 ----- Values -----
 
+/-- Reads `r` as a result, with the error `name s` if `r` is `none`. -/
 def liftName (r : Option α) (s : String) : Result α :=
   match r with
   | some a => .ok a
   | none => .error (.name s)
 
+/-- Reads the escape sequences of the string literal contents `s`, or fails with `escape`. -/
 def unescape (s : String) : Result String :=
   match Cst.unescape? s with
   | some s => .ok s
   | none => .error .escape
 
+/-- The entity uid of the reference `r` in the namespace `ns`, when `declared` are the entity types declared in the document. -/
 def refToUid (declared : List Name) (ns : List String) (r : EntityRef) : Result EntityUID := do
   let ty ← liftName (refType? declared ns r.path) (String.intercalate "::" r.path)
   .ok { ty := ty, eid := ← unescape r.id }
 
+/-- The string of a record key: the identifier as written, or the unescaped string literal. -/
 def keyString : Key → Result String
   | .ident s => .ok s
   | .str s => unescape s
@@ -184,6 +189,7 @@ def toMap (entries : List (String × Spec.Value)) : Result (Map String Spec.Valu
   | some k => .error (.duplicateKey k)
   | none => .ok (Map.make entries)
 
+/-- Evaluates the call of the extension function `fn` on `args`, or fails with `extension`. -/
 def evalCall (fn : String) (args : List Spec.Value) : Result Spec.Value :=
   match Json.callExtFn fn args with
   | .ok v => .ok v
@@ -206,6 +212,7 @@ def evalValue (declared : List Name) (ns : List String) : EntityCst.Value → Re
   | .record fs => do .ok (.record (← toMap (← evalFields declared ns fs)))
   | .call fn args => do evalCall fn (← evalValues declared ns args)
 
+/-- Evaluates a list of values, as `evalValue`. -/
 def evalValues (declared : List Name) (ns : List String) : List EntityCst.Value → Result (List Spec.Value)
   | [] => .ok []
   | v :: vs => do .ok ((← evalValue declared ns v) :: (← evalValues declared ns vs))
