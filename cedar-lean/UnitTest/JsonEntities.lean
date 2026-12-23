@@ -73,6 +73,16 @@ def testsForAccept :=
       "ok",
     testKind "extra keys on entity and uid are ignored"
       "[{\"uid\":{\"type\":\"A\",\"id\":\"x\",\"extra\":0},\"attrs\":{},\"parents\":[],\"extra\":null}]" "ok",
+    -- Rust (`Entities::from_entities`) accepts two entities with the same uid when they are equal
+    testKind "identical duplicate entity"
+      "[{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{},\"parents\":[]},{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{},\"parents\":[]}]"
+      "ok",
+    testKind "duplicate entity with the same attributes in another order, and the same parents in another order with a repetition"
+      "[{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{\"a\":1,\"b\":[1,2]},\"parents\":[{\"type\":\"A\",\"id\":\"p\"},{\"type\":\"A\",\"id\":\"q\"}]},{\"uid\":{\"__entity\":{\"type\":\"A\",\"id\":\"x\"}},\"attrs\":{\"b\":[2,1,1],\"a\":1},\"parents\":[{\"type\":\"A\",\"id\":\"q\"},{\"type\":\"A\",\"id\":\"p\"},{\"type\":\"A\",\"id\":\"q\"}]}]"
+      "ok",
+    testKind "duplicate entity with equal extension values written differently"
+      "[{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{\"d\":{\"__extn\":{\"fn\":\"decimal\",\"arg\":\"1.0\"}}},\"parents\":[]},{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{\"d\":{\"__extn\":{\"fn\":\"decimal\",\"arg\":\"1.00\"}}},\"parents\":[]}]"
+      "ok",
     testKind "action entity" "[{\"uid\":{\"type\":\"Action\",\"id\":\"Transfer\"},\"attrs\":{},\"parents\":[]}]" "ok",
     testAttr "long" (withAttrs "{\"amount\": 101}") acct "amount" (some (.prim (.int 101))),
     testAttr "negative long" (withAttrs "{\"amount\": -5}") acct "amount" (some (.prim (.int (-5)))),
@@ -130,9 +140,24 @@ def testsForReject :=
     testKind "uid type is empty" "[{\"uid\":{\"type\":\"\",\"id\":\"x\"},\"attrs\":{},\"parents\":[]}]" "name",
     testKind "uid type has a reserved word" "[{\"uid\":{\"type\":\"if::A\",\"id\":\"x\"},\"attrs\":{},\"parents\":[]}]" "name",
     testKind "uid type has a trailing ::" "[{\"uid\":{\"type\":\"A::\",\"id\":\"x\"},\"attrs\":{},\"parents\":[]}]" "name",
-    testKind "duplicate entity"
-      "[{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{},\"parents\":[]},{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{},\"parents\":[]}]"
+    testKind "duplicate entity with different attributes"
+      "[{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{\"a\":1},\"parents\":[]},{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{\"a\":2},\"parents\":[]}]"
       "duplicate",
+    testKind "duplicate entity with different parents"
+      "[{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{},\"parents\":[{\"type\":\"A\",\"id\":\"p\"}]},{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{},\"parents\":[]}]"
+      "duplicate",
+    testKind "duplicate entity with different tags"
+      "[{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{},\"parents\":[],\"tags\":{\"t\":1}},{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{},\"parents\":[]}]"
+      "duplicate",
+    testKind "third entry differs from the first"
+      "[{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{},\"parents\":[]},{\"uid\":{\"type\":\"B\",\"id\":\"y\"},\"attrs\":{},\"parents\":[]},{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{\"a\":1},\"parents\":[]}]"
+      "duplicate",
+    -- Rust (`Entities::from_json_str`) skips the unknown keys of an entity without checking numbers
+    -- and `\u` escapes; Lean rejects them, as the JSON interface of Rust does
+    testKind "number out of range in an unknown key of an entity"
+      "[{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{},\"parents\":[],\"extra\":1e999}]" "json",
+    testKind "lone surrogate in an unknown key of an entity"
+      "[{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{},\"parents\":[],\"extra\":\"\\ud800\"}]" "json",
     testAttrKind "null" "{\"a\": null}" "unsupported",
     testAttrKind "nested null" "{\"a\": [null]}" "unsupported",
     testAttrKind "__expr escape" "{\"a\": {\"__expr\": \"1 + 1\"}}" "unsupported",

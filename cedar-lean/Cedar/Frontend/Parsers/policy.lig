@@ -122,14 +122,15 @@ variable_def_comma_tail :: List VariableDef
   | COMMA                                       { [] }
   | COMMA v=variable_def rest=variable_def_comma_tail { v :: rest }
 
--- VariableDef := AnyIdent (':' Name)? ('is' Add)? (RelOp Expr)?
--- CST VariableDef has no unused-type field; the ':' Name clause has no CST home.
+-- VariableDef := AnyIdent ('is' Add)? (RelOp Expr)?
+-- Rust's grammar also has a type annotation `(':' Name)?` after the variable, which the Rust
+-- CST to AST translation rejects whenever it is present (`ToASTErrorKind::TypeConstraints`,
+-- `to_type_constraint` in `cst_to_ast.rs`). The CST has no field for it, so this grammar does not
+-- have the clause, and a policy such as `permit(principal: User, action, resource);` fails to
+-- parse here.
 variable_def :: VariableDef
-  | varName=any_ident unused=opt_unused_type entity=opt_entity_type ineq=opt_ineq
+  | varName=any_ident entity=opt_entity_type ineq=opt_ineq
       { VariableDef.mk varName entity ineq }
-opt_unused_type :: Option Name
-  |                                             { none }
-  | COLON name=name                             { some name }
 opt_entity_type :: Option AddExpr
   |                                             { none }
   | IS entity=add                              { some entity }
@@ -304,10 +305,14 @@ ref_init_comma_tail :: List RefInit
 ref_init :: RefInit
   | field=any_ident COLON value=literal         { RefInit.mk field value }
 
+-- Rust's grammar rejects a number literal larger than `2 ^ 64 - 1` (`u64::from_str` in the
+-- `Literal` rule of `grammar.lalrpop`). An action here cannot fail, so such a literal is read as
+-- `2 ^ 64 - 1`, which the translation to the AST rejects in every position, as every literal
+-- larger than `Int64.MAX + 1`. (`toUInt64` alone would reduce it modulo `2 ^ 64`.)
 literal :: Literal
   | TRUE                                        { .liTrue }
   | FALSE                                       { .liFalse }
-  | number=NUMBER                               { .liNum number.toUInt64 }
+  | number=NUMBER                               { .liNum (min number (UInt64.size - 1)).toUInt64 }
   | value=str_lit                               { .liStr (match value with | .string s => s) }
 str_lit :: Str
   | value=STRINGLIT                             { .string value }

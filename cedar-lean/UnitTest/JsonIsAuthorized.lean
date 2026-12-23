@@ -84,12 +84,19 @@ def testsForDecisions :=
       "deny [] []",
     testCall "a null schema is the same as no schema" (call "{}" (extra := ",\"schema\":null"))
       "deny [] []",
-    testCall "an empty array of policies" (call "{\"staticPolicies\":[]}") "deny [] []"
+    testCall "an empty array of policies" (call "{\"staticPolicies\":[]}") "deny [] []",
+    testCall "a no-break space separates tokens, as in Rust"
+      (call (withText "permit(principal,\u00a0action, resource);\u3000")) "allow [policy0] []",
+    testCall "a no-break space in a policy of the object form"
+      (call ("{\"staticPolicies\":{\"p\":" ++ str "\u00a0permit(principal, action, resource);" ++ "}}"))
+      "allow [p] []"
   ]
 
 def testsForErrors :=
   suite "isAuthorized errors"
   [
+    testCall "a type annotation on a scope variable is rejected, as in Rust"
+      (call (withText "permit(principal: User, action, resource);")) "failure",
     testCall "not JSON" "{" "malformed",
     testCall "not an object" "[]" "malformed",
     testCall "unknown top-level field" (call "{}" (extra := ",\"extra\":1")) "malformed",
@@ -108,9 +115,13 @@ def testsForErrors :=
       "failure",
     testCall "context is not a record" (call "{}" (context := "1")) "failure",
     testCall "entities is not an array" (call "{}" (entities := "{}")) "failure",
-    testCall "duplicate entity uid"
-      (call "{}" (entities := "[{\"uid\":" ++ alice ++ ",\"attrs\":{},\"parents\":[]},{\"uid\":" ++ alice ++ ",\"attrs\":{},\"parents\":[]}]"))
+    testCall "duplicate entity uid with different attributes"
+      (call "{}" (entities := "[{\"uid\":" ++ alice ++ ",\"attrs\":{\"a\":1},\"parents\":[]},{\"uid\":" ++ alice ++ ",\"attrs\":{\"a\":2},\"parents\":[]}]"))
       "failure",
+    -- Rust accepts two equal entities with the same uid (`Entities::from_entities`)
+    testCall "duplicate entity uid with equal entities"
+      (call "{}" (entities := "[{\"uid\":" ++ alice ++ ",\"attrs\":{},\"parents\":[]},{\"uid\":" ++ alice ++ ",\"attrs\":{},\"parents\":[]}]"))
+      "deny [] []",
     testCall "cyclic parents"
       (call "{}" (entities := "[{\"uid\":" ++ alice ++ ",\"attrs\":{},\"parents\":[" ++ alice ++ "]}]"))
       "failure",
@@ -120,6 +131,12 @@ def testsForErrors :=
     testCall "an object entry that is not one policy"
       (call ("{\"staticPolicies\":{\"p\":" ++ str "permit(principal, action, resource); permit(principal, action, resource);" ++ "}}"))
       "failure",
+    testCall "a null context is a failure, as in Rust" (call "{}" (context := "null")) "failure",
+    testCall "a null attribute is a failure, as in Rust"
+      (call "{}" (entities := "[{\"uid\":" ++ alice ++ ",\"attrs\":{\"a\":null},\"parents\":[]}]"))
+      "failure",
+    testCall "an `__expr` escape in the context is a failure, as in Rust"
+      (call "{}" (context := "{\"a\":{\"__expr\":\"1\"}}")) "failure",
     testCall "a schema" (call "{}" (extra := ",\"schema\":\"entity User;\"")) "unsupported",
     testCall "a template"
       (call ("{\"templates\":{\"t\":" ++ str "permit(principal == ?principal, action, resource);" ++ "}}"))

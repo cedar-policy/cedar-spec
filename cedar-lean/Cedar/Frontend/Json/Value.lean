@@ -31,8 +31,8 @@ for the case where no Cedar schema is available.
 The parser has three layers:
 1. `prepareText` and `Lean.Json.parse` for JSON syntax. `prepareText` makes up for what `Lean.Json`
    does not check, as `serde_json` does (lone surrogates, numbers that are floats or out of range).
-   `Lean.Json.parse` rejects duplicate keys in an object, as Rust does for the keys it reads
-   (`MapPreventDuplicates`).
+   `Lean.Json.parse` rejects duplicate keys in an object, as Rust does when it reads an object
+   through `MapPreventDuplicates` or `JsonValueWithNoDuplicateKeys` (see the differences below).
 2. Decoding of the JSON shape, including the `__entity` and `__extn` escapes. The
    escape detection follows `From<RawCedarValueJson> for CedarValueJson`, including the
    cases where a malformed escape is read as an ordinary record. Rust's `Entity::validate`
@@ -48,6 +48,22 @@ error), and the JSON that Rust reads as an unknown is read as it would be if tha
 not exist: `{"__extn": {"fn": "unknown", "arg": "x"}, "k": 1}` is a record. In the Lean specification
 `Value` has no unknowns, so there is no value that Rust's partial values could be parsed to. The
 differential test ignores these differences. `null` and the removed `__expr` escape are rejected, as in Rust.
+
+Differences from Rust, found by comparing both implementations on the same inputs:
+- Duplicate keys. Lean rejects an object with a repeated key wherever the object is. Rust rejects
+  it when it reads the object through `JsonValueWithNoDuplicateKeys` (the JSON interface, the
+  attributes and tags of an entity), and keeps the last value when it first reads the text into a
+  `serde_json::Value` (`EntityUid::from_json`, `Context::from_json_str`, the uids and the context
+  of a request).
+- Structs given as JSON arrays. Rust derives `Deserialize` with `serde`, which also reads a struct
+  from an array of its fields in order: `["User", "alice"]` is read as `{"type": "User", "id":
+  "alice"}`. The same holds for the payload of `__entity` in an entity uid, for an entity (`[uid,
+  attrs, parents]`) and for a request. Lean accepts only objects.
+- Nesting depth. `serde_json` rejects text nested deeper than 128 levels (the error is "recursion
+  limit exceeded"), unless it is built with the feature `unbounded_depth`, as the differential
+  testing crate is. `Lean.Json.parse` has no limit, and Lean stops with a stack overflow
+  for nesting of a million levels (it accepts 100000 levels).
+- Unknown keys of an entity object. See `Cedar.Frontend.Json.Entities`.
 
 Not modeled:
 - Parsing against a Cedar schema (implicit `__entity`/`__extn` escapes).

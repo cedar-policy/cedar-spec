@@ -146,8 +146,16 @@ def testsForErrors :=
     testSyntaxError "permit(principal, action, resource) when { 1 + };",
     testSyntaxError "permit(principal, action, resource) when { \"unterminated };",
     testSyntaxError "permit(principal, action, resource) when { 1 # 2 };",
+    -- a type annotation on a scope variable (Rust parses it and rejects it with `TypeConstraints`)
+    testSyntaxError "permit(principal: User, action, resource);",
+    testSyntaxError "permit(principal, action: Action == Action::\"view\", resource);",
     -- `=` instead of `==` (Rust `InvalidSingleEq`)
     testTranslationError "permit(principal, action, resource) when { 1 = 1 };",
+    -- a number literal larger than `2 ^ 64 - 1` (Rust rejects it when it builds the CST); it is not
+    -- reduced modulo `2 ^ 64`
+    testTranslationError "permit(principal, action, resource) when { 18446744073709551616 == 0 };",
+    testTranslationError "permit(principal, action, resource) when { !24693794068965295866 || true };",
+    testTranslationError "permit(principal, action, resource) when { -18446744073709551616 == 0 };",
     -- more than four `!` (Rust `UnaryOpLimit`)
     testTranslationError "permit(principal, action, resource) when { !!!!!true };",
     -- templates are not supported yet (Rust parses this one as a template)
@@ -168,7 +176,43 @@ def testsForErrors :=
     testTranslationError "permit(principal, action, resource) when { [1].frobnicate() };"
   ]
 
-def tests := [testsForAst, testsForEval, testsForCount, testsForErrors]
+/-- `Cedar.Frontend.parsePolicies?` reads `src` as `n` policies. -/
+private def testCountText (src : String) (n : Option Nat) : TestCase IO :=
+  test s!"{n} policies after normalizeSpaces: {src}" ⟨λ _ =>
+    checkEq ((Cedar.Frontend.parsePolicies? src).map List.length) n⟩
+
+/-- `Cedar.Frontend.parsePolicies?` reads `src` as one policy, which evaluates to `expected`. -/
+private def testEvalText (src : String) (expected : Bool) : TestCase IO :=
+  test s!"{expected} after normalizeSpaces: {src}" ⟨λ _ =>
+    match Cedar.Frontend.parsePolicies? src with
+    | some [p] => checkEq (evaluate p.toExpr request entities) (.ok (.prim (.bool expected)))
+    | _ => return .error "expected one policy"⟩
+
+/-- The characters with the Unicode property `White_Space` separate tokens, as `\s` in Rust's
+lexer, and are kept in string literals and comments. -/
+def testsForUnicodeSpace :=
+  suite "PolicyParser: non-ASCII white space"
+  [
+    testCountText "\u00a0permit(principal, action, resource);" (some 1),
+    testCountText "permit(principal,\u3000action,\u2028resource)\u0085when {\u2000true\u200a};\u205f" (some 1),
+    testCountText "permit(principal, action, resource);\u1680\u2029\u202fforbid(principal, action, resource);" (some 2),
+    -- U+2028 does not end a comment, in Rust and in Lean
+    testCountText "permit(principal, action, resource); // c\u2028forbid(principal, action, resource);" (some 1),
+    -- U+200B and U+FEFF do not have the property, and are rejected by Rust's lexer
+    testCountText "\u200bpermit(principal, action, resource);" none,
+    testCountText "\ufeffpermit(principal, action, resource);" none,
+    -- longer than the default bound of `PolicyParser.parseStr` on the number of steps
+    test "40000 policies after normalizeSpaces" ⟨λ _ =>
+      checkEq ((Cedar.Frontend.parsePolicies?
+        (String.join (List.replicate 40000 "permit(principal,action,resource);"))).map List.length)
+        (some 40000)⟩,
+    -- kept inside a string literal, also after an escaped quote
+    testEvalText "permit(principal, action, resource) when { \"a\u00a0b\" == \"a b\" };" false,
+    testEvalText "permit(principal, action, resource) when { \"\\\"\u00a0\" like \"\\\"\u00a0\" };" true,
+    testEvalText "permit(principal, action, resource) when {\u00a0\"a b\" == \"a b\"\u00a0};" true
+  ]
+
+def tests := [testsForAst, testsForEval, testsForCount, testsForErrors, testsForUnicodeSpace]
 
 -- Uncomment for interactive debugging
 -- #eval TestSuite.runAll tests

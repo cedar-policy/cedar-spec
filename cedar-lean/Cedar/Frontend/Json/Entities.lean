@@ -31,13 +31,21 @@ this file shares with the parser of requests.
 
 The top-level document is an array of objects with the keys `uid`, `attrs` and `parents`
 (required) and `tags` (default `{}`). Other keys are ignored, as in Rust. Two entities with
-the same uid are rejected (the `duplicate` error category). An action entity, whose type has the
+the same uid are rejected (the `duplicate` error category) unless their attributes, parents and
+tags are equal, as in `Entities::from_entities` of Rust (`Entity::deep_eq`). An action entity, whose type has the
 basename `Action`, must have only action parents; Rust checks this even without a schema.
 
 `entitiesOfJson` and `parseEntities` take `ancestors` to be exactly the set of `parents`. Rust's
 `Entities::from_json_value` also computes the transitive closure of the parent relation and
 rejects a cyclic one. `Cedar.Api.Entities.fromEntities?` does the same, and
 `parseClosedEntities` is the composition of the two.
+
+Difference from Rust: a key of an entity object other than `uid`, `attrs`, `parents` and `tags` is
+ignored by both, but `Entities::from_json_str` skips its value without reading it (`serde`'s
+`IgnoredAny`), so Rust accepts a number outside the range of an `f64` (`1e999`) or a `\u` escape of
+a lone surrogate there, and Lean rejects them (`prepareText`). The JSON interface of Rust
+(`is_authorized_json_str`) reads the entities through `JsonValueWithNoDuplicateKeys`, which checks
+the whole value, so it rejects them as Lean does.
 
 Not modeled:
 - Parsing against a Cedar schema (implicit `__entity`/`__extn` escapes,
@@ -92,18 +100,21 @@ public def parseEntity (s : String) : ParseResult (EntityUID × EntityData) := d
   | .ok j => decodeEntity j
   | .error e => .error (.json e)
 
-/-- Decodes a JSON array of entities. -/
+/-- Decodes a JSON array of entities. Two entries with the same uid are accepted when their
+attributes, parents and tags are equal, in which case the store has one entity for the uid. They are
+rejected (`duplicateEntity`) when any of the three differ. The parents are compared as sets, so
+neither their order nor their repetitions matter. -/
 public def entitiesOfJson (j : Json) : ParseResult Entities :=
   match j with
   | .arr es => do
     let entries ← es.toList.mapM decodeEntity
-    let m := Map.make entries
-    if m.toList.length == entries.length then .ok m
-    else
-      -- report one uid that occurs twice
-      match entries.find? (λ (u, _) => (entries.filter (·.1 == u)).length > 1) with
-      | some (u, _) => .error (.duplicateEntity u)
-      | none => .error (.shape "duplicate entity uid")
+    -- an entry conflicts when the first entry with the same uid has different data
+    match entries.find? (λ (u, d) =>
+        match entries.find? (·.1 == u) with
+        | some (_, d₀) => d != d₀
+        | none => false) with
+    | some (u, _) => .error (.duplicateEntity u)
+    | none => .ok (Map.make entries)
   | _ => .error (.shape "entities must be a JSON array")
 
 /-- Parses a JSON string containing an array of entities. -/

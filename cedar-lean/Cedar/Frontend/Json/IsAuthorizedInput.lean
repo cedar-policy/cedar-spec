@@ -46,8 +46,9 @@ which defines the documents it accepts. The document is
 
 `principal`, `action`, `resource` and `context` are read as in `Cedar.Frontend.Json.Request`, and
 `entities` as in `Cedar.Frontend.Json.Entities`. `staticPolicies` is the text of a set of policies,
-read by the verified policy parser (`PolicyParser.parseStr`) and translated by
-`Cst.Policies.toPolicies?`, or an object from policy ids to the text of one policy. The entities
+read by `Cedar.Frontend.parsePolicies?` (the verified policy parser `PolicyParser.parseStr`, after
+`normalizeSpaces`) and translated by `Cst.Policies.toPolicies?`, or an object from policy ids to
+the text of one policy. The entities
 read here have `ancestors` equal to the parents. The transitive closure of the entities and the
 check that the policy ids are distinct are done by `Cedar.Api`, as in Rust.
 
@@ -61,7 +62,6 @@ artifact of how it uses `serde`, or are out of the model, and are rejected with 
 - A non-empty array in `staticPolicies`. Rust gives each policy of an array the id `policy0`,
   so an array of two policies or more is rejected for a duplicate id, and an array of one policy
   is accepted. That is a default of `Policy::parse` that the specification does not reproduce.
-- What `Cedar.Frontend.Json.Value` does not model (partial values).
 
 The errors are of three kinds:
 - `malformed`: the text does not have the shape of the document. `is_authorized_json_str`
@@ -69,7 +69,11 @@ The errors are of three kinds:
   top level, a missing required key, a duplicate key anywhere, and a value of the wrong JSON type
   for `validateRequest` and `policies`.
 - `failure`: the document has the right shape but one of its components is invalid (an entity uid, the
-  context, the entities, or the policies). Rust returns `AuthorizationAnswer::Failure`.
+  context, the entities, or the policies). Rust returns `AuthorizationAnswer::Failure`. This
+  includes a component with `null` or the removed `__expr` escape, which `Cedar.Frontend.Json.Value`
+  rejects with its error `unsupported`: Rust rejects them too, so they are in the model. It also
+  includes a partial value (`{"__extn": {"fn": "unknown", ...}}`), which is read as a call of a
+  function that does not exist, as in Rust without the feature `partial-eval`.
 - `unsupported`: the document is outside the model, as listed above.
 
 The messages are not specified. In a successful answer, Rust reports an error for each policy that
@@ -102,10 +106,11 @@ public def InputError.category : InputError → String
 public def InputError.message : InputError → String
   | .malformed m | .failure m | .unsupported m => m
 
-/-- A `JsonError` in a component of the document. -/
-def InputError.ofJson : JsonError → InputError
-  | .unsupported m => .unsupported m
-  | e => .failure s!"{e.category}: {e.message}"
+/-- A `JsonError` in a component of the document. Every one is a `failure`, also the `JsonError`
+`unsupported` (`null` and `__expr`), since Rust rejects those inputs with
+`AuthorizationAnswer::Failure`. -/
+def InputError.ofJson (e : JsonError) : InputError :=
+  .failure s!"{e.category}: {e.message}"
 
 ----- Shape of the document -----
 
