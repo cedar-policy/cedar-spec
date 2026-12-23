@@ -30,7 +30,13 @@
 #![no_main]
 
 use cedar_drt::logger::initialize_log;
-use cedar_drt_inner::{fuzz_target, json_text::{near_miss, want_near_miss, write_hierarchy}};
+use cedar_drt_inner::{
+    fuzz_target,
+    json_text::{
+        has_entity_array_beside_type_or_id, has_unknown_call, near_miss, want_near_miss,
+        write_hierarchy,
+    },
+};
 use cedar_lean_ffi::{CedarLeanFfi, ValidationResponse};
 use cedar_policy::{Entities, entities_errors::EntitiesError};
 use libfuzzer_sys::arbitrary::{self, Arbitrary, Unstructured};
@@ -38,19 +44,8 @@ use log::{debug, info, warn};
 
 /// Words that drive the parsers into their special cases.
 const KEYS: &[&str] = &[
-    "uid",
-    "attrs",
-    "parents",
-    "tags",
-    "type",
-    "id",
-    "__entity",
-    "__extn",
-    "__expr",
-    "fn",
-    "arg",
-    "args",
-    "extra",
+    "uid", "attrs", "parents", "tags", "type", "id", "__entity", "__extn", "__expr", "fn", "arg",
+    "args", "extra",
 ];
 
 const STRINGS: &[&str] = &[
@@ -217,20 +212,24 @@ fn uses_serde_seq_form(json: &str) -> bool {
 /// Known differences between the Rust and Lean parsers. Returns the reason if the
 /// disagreement is one of them.
 ///
-/// - Rust accepts `{"__extn": {"fn": "unknown", ...}}` (a partial value). The Lean
-///   `Value` has no unknowns, so Lean rejects the call. The category is `extension` for the call itself, and another one when
-///   the object that holds the unknown also has a key that Lean rejects first (such as `null`).
+/// - Rust accepts an object `{"__extn": {"fn": "unknown", ...}}` (a partial value, detected by
+///   `has_unknown_call`), and Lean rejects the document. The Lean `Value` has no unknowns. The
+///   category is `extension` for the call itself, and another one when the object that holds the
+///   unknown also has a key that Lean rejects first (such as `null`).
 /// - Lean rejects a duplicate key in any object. Rust rejects them in the fields it
 ///   reads, but not inside the values of fields it ignores (such as `"extra"`).
-/// - Rust reads entities and uids from JSON arrays, see `uses_serde_seq_form`.
+/// - Rust reads a struct or a uid from a JSON array (see `uses_serde_seq_form`). This is ignored only
+///   when Lean rejects the document, since Lean has no array form.
+/// - An object with an `__entity` array and a `type` or `id` key (see
+///   `has_entity_array_beside_type_or_id`): Rust reads the uid from the array and Lean from `type`
+///   and `id`, so any disagreement is possible.
 fn known_difference(
     json: &str,
     rust: &Result<Entities, EntitiesError>,
     lean: &ValidationResponse,
 ) -> Option<&'static str> {
     match (rust, lean) {
-        (Ok(_), ValidationResponse::Error(_)) if json.contains("unknown") =>
-        {
+        (Ok(_), ValidationResponse::Error(_)) if has_unknown_call(json) => {
             Some("Rust accepts an unknown (partial value); Lean has no such value")
         }
         (Ok(_), ValidationResponse::Error(msg))
@@ -238,9 +237,12 @@ fn known_difference(
         {
             Some("Lean rejects every duplicate key; Rust ignores duplicates in fields it ignores")
         }
-        _ if uses_serde_seq_form(json) => {
+        (_, ValidationResponse::Error(_)) if uses_serde_seq_form(json) => {
             Some("Rust reads a struct from a JSON array (serde derive); Lean does not")
         }
+        _ if has_entity_array_beside_type_or_id(json) => Some(
+            "Rust reads the uid from an `__entity` array and ignores `type` and `id`; Lean reads them",
+        ),
         _ => None,
     }
 }
@@ -254,13 +256,16 @@ fuzz_target!(|input: FuzzTargetInput| {
     // (through protobuf, `parse_entities_json_eq`). A partial value has no protobuf counterpart
     // in Lean, so those documents are only checked for accept/reject.
     let lean = match match &rust {
-        Ok(entities) if !input.json.contains("unknown") => {
+        Ok(entities) if !has_unknown_call(&input.json) => {
             engine.parse_entities_json_eq(&input.json, entities)
         }
         _ => engine.parse_entities_json(&input.json),
     } {
         Ok(r) => r,
-        Err(e) => panic!("Lean entity parsing failed to run: {e}\nInput: {:?}", input.json),
+        Err(e) => panic!(
+            "Lean entity parsing failed to run: {e}\nInput: {:?}",
+            input.json
+        ),
     };
 
     debug!(

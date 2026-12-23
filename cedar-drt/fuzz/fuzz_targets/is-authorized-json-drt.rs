@@ -34,10 +34,10 @@
 
 use cedar_drt::logger::initialize_log;
 use cedar_drt_inner::{
-    abac,
-    fuzz_target,
+    abac, fuzz_target,
     json_text::{
-        mutate, near_miss, want_near_miss, write_arbitrary_json, write_extn_value, write_hierarchy,
+        has_entity_array_beside_type_or_id, has_unknown_call, mutate, near_miss, want_near_miss,
+        write_arbitrary_json, write_extn_value, write_hierarchy,
     },
 };
 use cedar_lean_ffi::{CedarLeanFfi, FfiError};
@@ -87,11 +87,7 @@ fn write_static_policies(
 
 /// Writes the `policies` object: the policies of the call in `staticPolicies`, sometimes with
 /// templates or template links, and sometimes with an extra key.
-fn write_policies(
-    u: &mut Unstructured<'_>,
-    text: &str,
-    out: &mut String,
-) -> arbitrary::Result<()> {
+fn write_policies(u: &mut Unstructured<'_>, text: &str, out: &mut String) -> arbitrary::Result<()> {
     out.push('{');
     let mut members = 0;
     if !u.ratio(1, 16)? {
@@ -100,7 +96,14 @@ fn write_policies(
         members += 1;
     }
     for (key, forms) in [
-        ("templates", ["{}", "{\"t\":\"permit(principal == ?principal, action, resource);\"}", "[]"]),
+        (
+            "templates",
+            [
+                "{}",
+                "{\"t\":\"permit(principal == ?principal, action, resource);\"}",
+                "[]",
+            ],
+        ),
         (
             "templateLinks",
             [
@@ -345,14 +348,36 @@ fn write_corner_context(u: &mut Unstructured<'_>, out: &mut String) -> arbitrary
         "{\"__extn\":{\"fn\":\"duration\",\"arg\":\"1d\"}}",
     ];
     const N: &[&str] = &[
-        "0", "1", "-1", "2", "9223372036854775807", "-9223372036854775808", "3074457345618258603",
-        "9223372036854775808", "1.0", "1e2", "-0",
+        "0",
+        "1",
+        "-1",
+        "2",
+        "9223372036854775807",
+        "-9223372036854775808",
+        "3074457345618258603",
+        "9223372036854775808",
+        "1.0",
+        "1e2",
+        "-0",
     ];
     const S: &[&str] = &[
-        "\"ab\"", "\"a*b\"", "\"*\"", "\"\\u00e9\"", "\"e\\u0301\"", "\"\\ud83d\\ude00\"", "\"\\ud83d\"",
-        "\"a\\u0000b\"", "\"\\n\"", "\"\"",
+        "\"ab\"",
+        "\"a*b\"",
+        "\"*\"",
+        "\"\\u00e9\"",
+        "\"e\\u0301\"",
+        "\"\\ud83d\\ude00\"",
+        "\"\\ud83d\"",
+        "\"a\\u0000b\"",
+        "\"\\n\"",
+        "\"\"",
     ];
-    const R: &[&str] = &["{\"a b\":1}", "{}", "{\"a b\":1,\"a b\":2}", "{\"\\u00e9\":null}"];
+    const R: &[&str] = &[
+        "{\"a b\":1}",
+        "{}",
+        "{\"a b\":1,\"a b\":2}",
+        "{\"\\u00e9\":null}",
+    ];
     const L: &[&str] = &["[]", "[1]", "[2,3]", "[[1]]", "[{}]"];
     const E: &[&str] = &[
         "{\"__entity\":{\"type\":\"User\",\"id\":\"a\"}}",
@@ -362,7 +387,16 @@ fn write_corner_context(u: &mut Unstructured<'_>, out: &mut String) -> arbitrary
     ];
     out.push('{');
     let mut first = true;
-    for (key, vals) in [("d", D), ("i", I), ("n", N), ("s", S), ("r", R), ("l", L), ("e", E), ("b", &["true", "false", "1"][..])] {
+    for (key, vals) in [
+        ("d", D),
+        ("i", I),
+        ("n", N),
+        ("s", S),
+        ("r", R),
+        ("l", L),
+        ("e", E),
+        ("b", &["true", "false", "1"][..]),
+    ] {
         if u.ratio(1, 6)? {
             continue;
         }
@@ -422,7 +456,15 @@ fn write_corner_call(u: &mut Unstructured<'_>, out: &mut String) -> arbitrary::R
 
 /// Pieces of policy text for the text mode: the effect, scopes, annotations, whitespace and
 /// comments, conditions, and lexical corner cases (reserved words, escapes, non-ASCII text).
-const TEXT_EFFECTS: &[&str] = &["permit", "forbid", "permit ", "Permit", "permit\n", "/*c*/permit", "permit//c\n"];
+const TEXT_EFFECTS: &[&str] = &[
+    "permit",
+    "forbid",
+    "permit ",
+    "Permit",
+    "permit\n",
+    "/*c*/permit",
+    "permit//c\n",
+];
 const TEXT_SCOPES: &[&str] = &[
     "(principal, action, resource)",
     "( principal , action , resource )",
@@ -514,7 +556,9 @@ const TEXT_CONDITIONS: &[&str] = &[
     " when { context.x == \"\\u{e9}\" }",
     " when { principal == resource }",
 ];
-const TEXT_TAILS: &[&str] = &[";", ";\n", "; ", ";;", "", " ;", ";//c", ";/*", ";\u{e9}", "\u{0}"];
+const TEXT_TAILS: &[&str] = &[
+    ";", ";\n", "; ", ";;", "", " ;", ";//c", ";/*", ";\u{e9}", "\u{0}",
+];
 
 /// Returns a `when` clause that applies an extension constructor to a near-miss argument (taken
 /// from `write_extn_value`) and compares or tests the result, as policy text.
@@ -524,7 +568,10 @@ fn extn_condition(u: &mut Unstructured<'_>) -> arbitrary::Result<String> {
     let call = match serde_json::from_str::<serde_json::Value>(&json) {
         Ok(v) => {
             let v = v.get("__extn").cloned().unwrap_or(v);
-            match (v.get("fn").and_then(|f| f.as_str()), v.get("arg").and_then(|a| a.as_str())) {
+            match (
+                v.get("fn").and_then(|f| f.as_str()),
+                v.get("arg").and_then(|a| a.as_str()),
+            ) {
                 (Some(f), Some(a)) => format!("{f}({})", serde_json::Value::String(a.to_string())),
                 _ => "1".to_string(),
             }
@@ -546,10 +593,35 @@ fn extn_condition(u: &mut Unstructured<'_>) -> arbitrary::Result<String> {
 /// condition can overflow, fail on a type error or an absent attribute, or succeed.
 fn expr_text(u: &mut Unstructured<'_>, depth: u32) -> arbitrary::Result<String> {
     const ATOMS: &[&str] = &[
-        "0", "1", "-1", "2", "9223372036854775807", "-9223372036854775808", "4611686018427387904",
-        "true", "false", "\"a\"", "\"\"", "\"a*\"", "principal", "resource", "action", "context",
-        "context.x", "principal.a", "principal.b", "principal.a.b", "User::\"a\"", "Group::\"g\"",
-        "Action::\"view\"", "[1, 2]", "{a: 1}", "{}", "[]", "ip(\"::1\")", "decimal(\"1.5\")",
+        "0",
+        "1",
+        "-1",
+        "2",
+        "9223372036854775807",
+        "-9223372036854775808",
+        "4611686018427387904",
+        "true",
+        "false",
+        "\"a\"",
+        "\"\"",
+        "\"a*\"",
+        "principal",
+        "resource",
+        "action",
+        "context",
+        "context.x",
+        "principal.a",
+        "principal.b",
+        "principal.a.b",
+        "User::\"a\"",
+        "Group::\"g\"",
+        "Action::\"view\"",
+        "[1, 2]",
+        "{a: 1}",
+        "{}",
+        "[]",
+        "ip(\"::1\")",
+        "decimal(\"1.5\")",
     ];
     if depth == 0 || u.ratio(1, 4)? {
         return Ok(u.choose(ATOMS)?.to_string());
@@ -570,7 +642,10 @@ fn expr_text(u: &mut Unstructured<'_>, depth: u32) -> arbitrary::Result<String> 
         10 => format!("(!{l})"),
         11 => format!("(if {l} then {r} else {})", expr_text(u, depth - 1)?),
         12 => format!("({l} in {r})"),
-        13 => format!("({l} like \"{}\")", u.choose(&["a", "*", "a*", "*a*", "\\*", ""])?),
+        13 => format!(
+            "({l} like \"{}\")",
+            u.choose(&["a", "*", "a*", "*a*", "\\*", ""])?
+        ),
         14 => format!("({l} has {})", u.choose(&["a", "b", "x", "\"a b\"", "if"])?),
         15 => format!("({l}.{})", u.choose(&["a", "b", "x"])?),
         16 => format!("({l}).contains({r})"),
@@ -604,7 +679,11 @@ fn write_text_call(u: &mut Unstructured<'_>, out: &mut String) -> arbitrary::Res
         text.push_str(u.choose(TEXT_TAILS)?);
         text.push_str(u.choose(&["\n", " ", "", "\r\n", "\n// c\n", "\n/* c */\n"])?);
     }
-    let text = if u.ratio(1, 8)? { mutate(u, text)? } else { text };
+    let text = if u.ratio(1, 8)? {
+        mutate(u, text)?
+    } else {
+        text
+    };
     let string = serde_json::Value::String(text).to_string();
     let static_policies = match u.int_in_range(0..=2)? {
         0 => string,
@@ -760,15 +839,27 @@ fn uses_serde_seq_form(json: &str) -> bool {
 
 /// Known differences between Rust and Lean. Returns the reason if the disagreement is one of them.
 ///
-/// - Partial values. Lean does not model them (see `Cedar.Frontend.Json.Value`), so Lean rejects
-///   a call that contains `unknown` where Rust accepts it, and the reverse.
-/// - Rust reads structs and entity uids from JSON arrays, see `uses_serde_seq_form`.
-fn known_difference(json: &str) -> Option<&'static str> {
-    if json.contains("unknown") {
+/// - Partial values, detected by `has_unknown_call` (an object `{"__extn": {"fn": "unknown", ...}}`
+///   anywhere in the document). Lean does not model them (see `Cedar.Frontend.Json.Value`). Rust
+///   can accept such a document where Lean rejects it, reject it where Lean reads a record, or
+///   evaluate the unknown to a different response; every disagreement on such a document is
+///   ignored. A document in which `unknown` only occurs as a string is compared.
+/// - Rust reads a struct or a uid from a JSON array (see `uses_serde_seq_form`). This is ignored only
+///   when Lean rejects the document (`lean_rejects`), since Lean has no array form.
+/// - An object with an `__entity` array and a `type` or `id` key (see
+///   `has_entity_array_beside_type_or_id`): Rust reads the uid from the array and Lean from `type`
+///   and `id`, so any disagreement is possible.
+fn known_difference(json: &str, lean_rejects: bool) -> Option<&'static str> {
+    if has_unknown_call(json) {
         return Some("partial values are not modeled in Lean");
     }
-    if uses_serde_seq_form(json) {
+    if lean_rejects && uses_serde_seq_form(json) {
         return Some("Rust reads a struct from a JSON array (serde derive); Lean does not");
+    }
+    if has_entity_array_beside_type_or_id(json) {
+        return Some(
+            "Rust reads the uid from an `__entity` array and ignores `type` and `id`; Lean reads them",
+        );
     }
     None
 }
@@ -779,7 +870,10 @@ fuzz_target!(|input: FuzzTargetInput| {
 
     let rust = rust_authorize(&input.json);
     let lean = engine.is_authorized_json(&input.json);
-    debug!("input: {:?}\nRust: {:?}\nLean: {:?}", input.json, rust, lean);
+    debug!(
+        "input: {:?}\nRust: {:?}\nLean: {:?}",
+        input.json, rust, lean
+    );
 
     let mismatch = |what: &str| -> ! {
         panic!(
@@ -807,18 +901,18 @@ fuzz_target!(|input: FuzzTargetInput| {
                 || reason != response.determining_policies()
                 || errors != response.erroring_policies()
             {
-                match known_difference(&input.json) {
+                match known_difference(&input.json, false) {
                     Some(why) => warn!("known difference: {why}"),
                     None => mismatch("Rust and Lean read different responses"),
                 }
             }
         }
-        (_, Err(FfiError::LeanBackendError(msg))) => match known_difference(&input.json) {
+        (_, Err(FfiError::LeanBackendError(msg))) => match known_difference(&input.json, true) {
             Some(why) => warn!("known difference: {why}"),
             None => mismatch(&format!("Rust and Lean disagree on the outcome ({msg})")),
         },
         (_, Err(e)) => panic!("Lean failed to run: {e}\nInput: {:?}", input.json),
-        (_, Ok(_)) => match known_difference(&input.json) {
+        (_, Ok(_)) => match known_difference(&input.json, false) {
             Some(why) => warn!("known difference: {why}"),
             None => mismatch("Lean accepts a call that Rust rejects"),
         },

@@ -192,12 +192,33 @@ pub const TYPES: &[&str] = &[
 
 /// Entity ids of the hierarchy generator, including escapes and non-ASCII characters.
 pub const IDS: &[&str] = &[
-    "a", "b", "c", "d", "", "A B", "a\"b", "a\\b", "a\nb", "\u{e9}", "e\u{301}", "\u{1F600}",
-    "\u{0}", "\u{7f}", "\u{200b}", "*", "::", "Action",
+    "a",
+    "b",
+    "c",
+    "d",
+    "",
+    "A B",
+    "a\"b",
+    "a\\b",
+    "a\nb",
+    "\u{e9}",
+    "e\u{301}",
+    "\u{1F600}",
+    "\u{0}",
+    "\u{7f}",
+    "\u{200b}",
+    "*",
+    "::",
+    "Action",
 ];
 
 /// Writes the JSON of the uid `{"type":..,"id":..}`, sometimes in the `__entity` escape form.
-pub fn write_uid(u: &mut Unstructured<'_>, ty: &str, id: &str, out: &mut String) -> arbitrary::Result<()> {
+pub fn write_uid(
+    u: &mut Unstructured<'_>,
+    ty: &str,
+    id: &str,
+    out: &mut String,
+) -> arbitrary::Result<()> {
     let body = format!(
         "{{\"type\":{},\"id\":{}}}",
         serde_json::to_string(ty).unwrap(),
@@ -222,7 +243,11 @@ pub fn write_hierarchy(
 ) -> arbitrary::Result<Vec<(&'static str, String)>> {
     let pool_size = if std::env::var_os("DRT_LARGE").is_some() {
         u.int_in_range(100..=300)?
-    } else if u.ratio(1, 8)? { u.int_in_range(1..=80)? } else { u.int_in_range(1..=8)? };
+    } else if u.ratio(1, 8)? {
+        u.int_in_range(1..=80)?
+    } else {
+        u.int_in_range(1..=8)?
+    };
     let pool: Vec<(&str, String)> = (0..pool_size)
         .map(|i| -> arbitrary::Result<(&str, String)> {
             let id = if pool_size > 18 || u.ratio(1, 2)? {
@@ -234,23 +259,39 @@ pub fn write_hierarchy(
         })
         .collect::<arbitrary::Result<_>>()?;
     let mode = u.int_in_range(0..=4)?;
-    let n = if u.ratio(1, 8)? { pool.len() * 2 } else { pool.len() };
+    let n = if u.ratio(1, 8)? {
+        pool.len() * 2
+    } else {
+        pool.len()
+    };
     out.push('[');
     for i in 0..n {
         if i > 0 {
             out.push(',');
         }
         // `entity` is the index of the pool uid of this entity; a few documents repeat one.
-        let entity = if i < pool.len() && !u.ratio(1, 32)? { i } else { u.int_in_range(0..=pool.len() - 1)? };
+        let entity = if i < pool.len() && !u.ratio(1, 32)? {
+            i
+        } else {
+            u.int_in_range(0..=pool.len() - 1)?
+        };
         let parents: Vec<usize> = match mode {
             // a chain, possibly closed into a cycle
             0 => vec![(entity + 1) % pool.len()],
             // a chain towards the head (no cycle)
-            1 => if entity + 1 < pool.len() { vec![entity + 1] } else { vec![] },
+            1 => {
+                if entity + 1 < pool.len() {
+                    vec![entity + 1]
+                } else {
+                    vec![]
+                }
+            }
             // a wide fan-out
             2 => (entity + 1..pool.len()).collect(),
             // arbitrary parents, self loops included
-            _ => (0..u.int_in_range(0..=4)?).map(|_| u.int_in_range(0..=pool.len() - 1)).collect::<arbitrary::Result<_>>()?,
+            _ => (0..u.int_in_range(0..=4)?)
+                .map(|_| u.int_in_range(0..=pool.len() - 1))
+                .collect::<arbitrary::Result<_>>()?,
         };
         out.push_str("{\"uid\":");
         write_uid(u, pool[entity].0, &pool[entity].1, out)?;
@@ -262,7 +303,9 @@ pub fn write_hierarchy(
                 write_extn_value(u, out)?;
                 out.push('}');
             }
-            1 => out.push_str("{\"a\":{\"__entity\":{\"type\":\"User\",\"id\":\"a\"}},\"b\":[1,{\"c\":null}]}"),
+            1 => out.push_str(
+                "{\"a\":{\"__entity\":{\"type\":\"User\",\"id\":\"a\"}},\"b\":[1,{\"c\":null}]}",
+            ),
             // Number edge cases (integer limits, exponents, `-0`, leading zeros) and repeated
             // keys, in nested attribute values.
             3 => {
@@ -318,7 +361,11 @@ pub fn write_hierarchy(
                 if t > 0 {
                     out.push(',');
                 }
-                let key = if u.ratio(1, 6)? { "t".to_string() } else { (*u.choose(IDS)?).to_string() };
+                let key = if u.ratio(1, 6)? {
+                    "t".to_string()
+                } else {
+                    (*u.choose(IDS)?).to_string()
+                };
                 out.push_str(&serde_json::to_string(&key).unwrap());
                 out.push(':');
                 match u.int_in_range(0..=5)? {
@@ -338,32 +385,75 @@ pub fn write_hierarchy(
     Ok(pool)
 }
 
-
 /// Writes the JSON text of an extension value in the `__extn` escape form, with an argument built
 /// from the grammar of the extension type and then edited, so that most arguments are near misses
 /// of the syntax of `decimal`, `ip`, `datetime` or `duration` (signs, leading zeros, missing or
 /// extra digits, bad separators, overflow, offsets, unit orders, IPv6 abbreviations). The
 /// function name is sometimes wrong. The text is used in a context or an attribute.
 pub fn write_extn_value(u: &mut Unstructured<'_>, out: &mut String) -> arbitrary::Result<()> {
-    const DIGITS: &[&str] = &["0", "00", "1", "5", "07", "9", "99999", "922337203685477", "9223372036854775807", "9223372036854775808", "18446744073709551616"];
+    const DIGITS: &[&str] = &[
+        "0",
+        "00",
+        "1",
+        "5",
+        "07",
+        "9",
+        "99999",
+        "922337203685477",
+        "9223372036854775807",
+        "9223372036854775808",
+        "18446744073709551616",
+    ];
     const SIGNS: &[&str] = &["", "", "", "-", "+", "--"];
     const UNITS: &[&str] = &["d", "h", "m", "s", "ms", "w", "D", " ", ""];
-    const HEX: &[&str] = &["0", "1", "a", "F", "ff", "fff", "ffff", "10000", "g", "", "0000"];
-    let digits = |u: &mut Unstructured<'_>| -> arbitrary::Result<String> { Ok((*u.choose(DIGITS)?).to_string()) };
+    const HEX: &[&str] = &[
+        "0", "1", "a", "F", "ff", "fff", "ffff", "10000", "g", "", "0000",
+    ];
+    let digits = |u: &mut Unstructured<'_>| -> arbitrary::Result<String> {
+        Ok((*u.choose(DIGITS)?).to_string())
+    };
     let (name, arg) = match u.int_in_range(0..=3)? {
         0 => {
-            let frac = if u.ratio(1, 6)? { String::new() } else { format!(".{}", u.choose(&["0", "5", "0000", "00000", "99999", "", "x", "5000000000000000000000"])?) };
-            ("decimal", format!("{}{}{}", u.choose(SIGNS)?, digits(u)?, frac))
+            let frac = if u.ratio(1, 6)? {
+                String::new()
+            } else {
+                format!(
+                    ".{}",
+                    u.choose(&[
+                        "0",
+                        "5",
+                        "0000",
+                        "00000",
+                        "99999",
+                        "",
+                        "x",
+                        "5000000000000000000000"
+                    ])?
+                )
+            };
+            (
+                "decimal",
+                format!("{}{}{}", u.choose(SIGNS)?, digits(u)?, frac),
+            )
         }
         1 => {
             let arg = if u.ratio(1, 2)? {
                 let mut s: Vec<String> = Vec::new();
                 for _ in 0..u.int_in_range(3..=5)? {
-                    s.push((*u.choose(&["0", "1", "255", "256", "010", "08", "-1", "1.5", "", "a", "0x1", "1000"])?).to_string());
+                    s.push(
+                        (*u.choose(&[
+                            "0", "1", "255", "256", "010", "08", "-1", "1.5", "", "a", "0x1",
+                            "1000",
+                        ])?)
+                        .to_string(),
+                    );
                 }
                 let mut s = s.join(".");
                 match u.int_in_range(0..=5)? {
-                    0 => s.push_str(&format!("/{}", u.choose(&["0", "8", "24", "32", "33", "-1", "", "008", "32 ", "a"])?)),
+                    0 => s.push_str(&format!(
+                        "/{}",
+                        u.choose(&["0", "8", "24", "32", "33", "-1", "", "008", "32 ", "a"])?
+                    )),
                     1 => s.push_str(&format!("/{}", u.choose(&["31", "32", "0"])?)),
                     _ => {}
                 }
@@ -378,13 +468,21 @@ pub fn write_extn_value(u: &mut Unstructured<'_>, out: &mut String) -> arbitrary
                     0 => s = format!("::{s}"),
                     1 => s = format!("{s}::"),
                     2 => s = format!("{s}::{}", u.choose(HEX)?),
-                    3 => s.push_str(&format!(":{}", u.choose(&["1.2.3.4", "256.0.0.1", "1.2.3"])?)),
+                    3 => s.push_str(&format!(
+                        ":{}",
+                        u.choose(&["1.2.3.4", "256.0.0.1", "1.2.3"])?
+                    )),
                     _ => {}
                 }
                 if u.ratio(1, 4)? {
-                    s.push_str(&format!("/{}", u.choose(&["0", "64", "128", "129", "-1", ""])?));
+                    s.push_str(&format!(
+                        "/{}",
+                        u.choose(&["0", "64", "128", "129", "-1", ""])?
+                    ));
                 }
-                if u.ratio(1, 16)? { s = format!("[{s}]"); }
+                if u.ratio(1, 16)? {
+                    s = format!("[{s}]");
+                }
                 s
             };
             ("ip", arg)
@@ -393,7 +491,9 @@ pub fn write_extn_value(u: &mut Unstructured<'_>, out: &mut String) -> arbitrary
             let date = format!(
                 "{}{}-{}-{}",
                 u.choose(&["", "-", "+"])?,
-                u.choose(&["1970", "2024", "0000", "9999", "10000", "99", "12345", "0001"])?,
+                u.choose(&[
+                    "1970", "2024", "0000", "9999", "10000", "99", "12345", "0001"
+                ])?,
                 u.choose(&["01", "02", "12", "13", "00", "1", "2"])?,
                 u.choose(&["01", "28", "29", "30", "31", "32", "00", "1"])?
             );
@@ -406,7 +506,10 @@ pub fn write_extn_value(u: &mut Unstructured<'_>, out: &mut String) -> arbitrary
                     u.choose(&["00", "59", "60", "6"])?,
                     u.choose(&["00", "59", "60", "61", "0"])?,
                     u.choose(&["", ".0", ".123", ".1234", ".", ".999"])?,
-                    u.choose(&["Z", "z", "", "+0100", "-0100", "+01:00", "+2400", "+0160", "-0000", "+00", "UTC"])?
+                    u.choose(&[
+                        "Z", "z", "", "+0100", "-0100", "+01:00", "+2400", "+0160", "-0000", "+00",
+                        "UTC"
+                    ])?
                 )
             };
             ("datetime", format!("{date}{time}"))
@@ -420,7 +523,11 @@ pub fn write_extn_value(u: &mut Unstructured<'_>, out: &mut String) -> arbitrary
             ("duration", s)
         }
     };
-    let name = if u.ratio(1, 24)? { *u.choose(&["Decimal", "date", "ipaddr", "unknown", ""])? } else { name };
+    let name = if u.ratio(1, 24)? {
+        *u.choose(&["Decimal", "date", "ipaddr", "unknown", ""])?
+    } else {
+        name
+    };
     let arg = serde_json::to_string(&arg).unwrap();
     let shape = u.int_in_range(0..=9)?;
     if shape == 0 {
@@ -430,7 +537,9 @@ pub fn write_extn_value(u: &mut Unstructured<'_>, out: &mut String) -> arbitrary
         // the escape without the `__extn` wrapper
         out.push_str(&format!("{{\"fn\":\"{name}\",\"arg\":{arg}}}"));
     } else {
-        out.push_str(&format!("{{\"__extn\":{{\"fn\":\"{name}\",\"arg\":{arg}}}}}"));
+        out.push_str(&format!(
+            "{{\"__extn\":{{\"fn\":\"{name}\",\"arg\":{arg}}}}}"
+        ));
     }
     Ok(())
 }
@@ -438,9 +547,30 @@ pub fn write_extn_value(u: &mut Unstructured<'_>, out: &mut String) -> arbitrary
 /// Keys that the formats under test read, used by [`near_miss`] to repeat a key with another
 /// value.
 const NEAR_MISS_KEYS: &[&str] = &[
-    "principal", "action", "resource", "context", "entities", "policies", "staticPolicies",
-    "templates", "templateLinks", "uid", "attrs", "parents", "tags", "type", "id", "__entity",
-    "__extn", "fn", "arg", "__expr", "sub", "Principal", "ID", "type ",
+    "principal",
+    "action",
+    "resource",
+    "context",
+    "entities",
+    "policies",
+    "staticPolicies",
+    "templates",
+    "templateLinks",
+    "uid",
+    "attrs",
+    "parents",
+    "tags",
+    "type",
+    "id",
+    "__entity",
+    "__extn",
+    "fn",
+    "arg",
+    "__expr",
+    "sub",
+    "Principal",
+    "ID",
+    "type ",
 ];
 
 /// Values that [`near_miss`] puts in place of a value or after a repeated key.
@@ -521,7 +651,11 @@ pub fn near_miss(u: &mut Unstructured<'_>, text: String) -> arbitrary::Result<St
                     // the first closing brace after the opening one, which closes this object
                     // when the object has no nested object before it
                     let close = at + close;
-                    let sep = if text[at + 1..close].trim().is_empty() { "" } else { "," };
+                    let sep = if text[at + 1..close].trim().is_empty() {
+                        ""
+                    } else {
+                        ","
+                    };
                     text.insert_str(close, &format!("{sep}\"{key}\":{value}"));
                 }
             }
@@ -544,7 +678,10 @@ pub fn near_miss(u: &mut Unstructured<'_>, text: String) -> arbitrary::Result<St
                     0 => key.to_uppercase(),
                     1 => format!("{key} "),
                     2 => format!("_{key}"),
-                    3 => key.chars().take(key.chars().count().saturating_sub(1)).collect(),
+                    3 => key
+                        .chars()
+                        .take(key.chars().count().saturating_sub(1))
+                        .collect(),
                     _ => format!("{key}s"),
                 };
                 text.replace_range(s + 1..e - 1, &new);
@@ -563,20 +700,23 @@ pub fn near_miss(u: &mut Unstructured<'_>, text: String) -> arbitrary::Result<St
                 let i = *u.choose(&keys)?;
                 let (s, e, _) = tokens[i];
                 let rest = &text[e..];
-                let Some(colon) = rest.find(':') else { continue };
+                let Some(colon) = rest.find(':') else {
+                    continue;
+                };
                 let after = e + colon + 1;
                 let value_end = match text[after..].trim_start().chars().next() {
-                    Some('"') => tokens
-                        .iter()
-                        .find(|t| t.0 >= after && !t.2)
-                        .map(|t| t.1),
-                    Some(c) if c != '{' && c != '[' => text[after..]
-                        .find([',', '}', ']'])
-                        .map(|k| after + k),
+                    Some('"') => tokens.iter().find(|t| t.0 >= after && !t.2).map(|t| t.1),
+                    Some(c) if c != '{' && c != '[' => {
+                        text[after..].find([',', '}', ']']).map(|k| after + k)
+                    }
                     _ => None,
                 };
                 if let Some(end) = value_end {
-                    let end = if text[end..].starts_with(',') { end + 1 } else { end };
+                    let end = if text[end..].starts_with(',') {
+                        end + 1
+                    } else {
+                        end
+                    };
                     text.replace_range(s..end, "");
                 }
             }
@@ -589,4 +729,45 @@ pub fn near_miss(u: &mut Unstructured<'_>, text: String) -> arbitrary::Result<St
 /// text; otherwise it is applied to one text in eight.
 pub fn want_near_miss(u: &mut Unstructured<'_>) -> arbitrary::Result<bool> {
     Ok(std::env::var_os("DRT_NEARMISS").is_some() || u.ratio(1, 8)?)
+}
+
+/// True if some object in `v`, at any depth, satisfies `p`.
+fn any_object(
+    v: &serde_json::Value,
+    p: &dyn Fn(&serde_json::Map<String, serde_json::Value>) -> bool,
+) -> bool {
+    match v {
+        serde_json::Value::Object(o) => p(o) || o.values().any(|w| any_object(w, p)),
+        serde_json::Value::Array(a) => a.iter().any(|w| any_object(w, p)),
+        _ => false,
+    }
+}
+
+/// True if `json` is a JSON document for `serde_json` in which some object has an `__extn` key
+/// whose value is an object with `"fn": "unknown"`. Rust reads such an object as a partial value
+/// (with the extension function `unknown`, or with its looser pattern, which ignores the other
+/// keys of the object). The Lean specification has no partial values. A text in which `unknown`
+/// only occurs as a string elsewhere (an id, an attribute name) does not count.
+pub fn has_unknown_call(json: &str) -> bool {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else {
+        return false;
+    };
+    any_object(&v, &|o| {
+        matches!(o.get("__extn"), Some(serde_json::Value::Object(e))
+            if e.get("fn") == Some(&serde_json::Value::String("unknown".into())))
+    })
+}
+
+/// True if `json` is a JSON document for `serde_json` in which some object has an `__entity` key
+/// whose value is an array, and also a `type` or an `id` key. Rust reads the uid from the array
+/// (serde's sequence form of `TypeAndId`) and ignores `type` and `id`; Lean reads `type` and `id`.
+/// So the two sides can read different uids, in either direction of acceptance.
+pub fn has_entity_array_beside_type_or_id(json: &str) -> bool {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else {
+        return false;
+    };
+    any_object(&v, &|o| {
+        matches!(o.get("__entity"), Some(serde_json::Value::Array(_)))
+            && (o.contains_key("type") || o.contains_key("id"))
+    })
 }

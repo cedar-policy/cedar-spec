@@ -39,7 +39,8 @@ use cedar_drt::logger::initialize_log;
 use cedar_drt_inner::{
     fuzz_target,
     json_text::{
-        Vocabulary, mutate, near_miss, want_near_miss, write_arbitrary_json, write_extn_value, write_json, write_key,
+        Vocabulary, has_entity_array_beside_type_or_id, has_unknown_call, mutate, near_miss,
+        want_near_miss, write_arbitrary_json, write_extn_value, write_json, write_key,
         write_string,
     },
 };
@@ -324,7 +325,8 @@ fn uses_serde_seq_form(json: &str) -> bool {
 /// Known differences between the Rust and Lean parsers. Returns the reason if the
 /// disagreement is one of them.
 ///
-/// - Partial values. Lean does not model them: `unknown` is not an extension function, and no
+/// - Partial values, detected by `has_unknown_call` (an object `{"__extn": {"fn": "unknown", ...}}`
+///   anywhere in the document). Lean does not model them: `unknown` is not an extension function, and no
 ///   JSON is read as an unknown before the escape rules, so an object that is not an escape is a
 ///   record. Rust has an `unknown` extension function, and also reads a value as an unknown with a
 ///   looser pattern at the top of the context (extra keys are ignored). So:
@@ -334,19 +336,22 @@ fn uses_serde_seq_form(json: &str) -> bool {
 ///     Lean reads it as a record when it has extra keys.
 /// - Lean rejects a duplicate key in any object. Rust reads the context and the uids into a
 ///   `serde_json::Value` first, which keeps the last of two equal keys, so it accepts them.
-/// - Rust reads the request and the uids from JSON arrays, see `uses_serde_seq_form`.
+/// - Rust reads a struct or a uid from a JSON array (see `uses_serde_seq_form`). This is ignored only
+///   when Lean rejects the document, since Lean has no array form.
+/// - An object with an `__entity` array and a `type` or `id` key (see
+///   `has_entity_array_beside_type_or_id`): Rust reads the uid from the array and Lean from `type`
+///   and `id`, so any disagreement is possible.
 fn known_difference(
     json: &str,
     rust: &Result<Request, String>,
     lean: &ValidationResponse,
 ) -> Option<&'static str> {
     match (rust, lean) {
-        (Ok(_), ValidationResponse::Error(_)) if json.contains("unknown") =>
-        {
+        (Ok(_), ValidationResponse::Error(_)) if has_unknown_call(json) => {
             Some("Rust accepts an unknown (partial value); Lean has no such value")
         }
         (Err(e), ValidationResponse::Ok(()))
-            if e.contains("unknown(") && json.contains("unknown") =>
+            if e.contains("unknown(") && has_unknown_call(json) =>
         {
             Some("Rust reads the context as an unknown; Lean reads it as a record")
         }
@@ -355,9 +360,12 @@ fn known_difference(
         {
             Some("Lean rejects every duplicate key; Rust keeps the last one")
         }
-        _ if uses_serde_seq_form(json) => {
+        (_, ValidationResponse::Error(_)) if uses_serde_seq_form(json) => {
             Some("Rust reads a struct from a JSON array (serde derive); Lean does not")
         }
+        _ if has_entity_array_beside_type_or_id(json) => Some(
+            "Rust reads the uid from an `__entity` array and ignores `type` and `id`; Lean reads them",
+        ),
         _ => None,
     }
 }
@@ -370,7 +378,7 @@ fuzz_target!(|input: FuzzTargetInput| {
     // When Rust accepts, Lean also compares the request it reads with Rust's. A partial value
     // (`unknown`) is not sent, because it has no counterpart in Lean.
     let lean = match match &rust {
-        Ok(request) if !input.json.contains("unknown") => {
+        Ok(request) if !has_unknown_call(&input.json) => {
             engine.parse_request_json_eq(&input.json, request)
         }
         _ => engine.parse_request_json(&input.json),
