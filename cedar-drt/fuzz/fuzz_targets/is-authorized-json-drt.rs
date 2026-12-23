@@ -36,8 +36,8 @@ use cedar_drt::logger::initialize_log;
 use cedar_drt_inner::{
     abac, fuzz_target,
     json_text::{
-        has_entity_array_beside_type_or_id, has_unknown_call, mutate, near_miss, want_near_miss,
-        write_arbitrary_json, write_extn_value, write_hierarchy,
+        has_entity_array_beside_type_or_id, has_unknown_call, has_unknown_call_in_policies, mutate,
+        near_miss, want_near_miss, write_arbitrary_json, write_extn_value, write_hierarchy,
     },
 };
 use cedar_lean_ffi::{CedarLeanFfi, FfiError};
@@ -843,14 +843,16 @@ fn uses_serde_seq_form(json: &str) -> bool {
 ///   anywhere in the document). Lean does not model them (see `Cedar.Frontend.Json.Value`). Rust
 ///   can accept such a document where Lean rejects it, reject it where Lean reads a record, or
 ///   evaluate the unknown to a different response; every disagreement on such a document is
-///   ignored. A document in which `unknown` only occurs as a string is compared.
+///   ignored. The same holds for a policy that calls the function `unknown`
+///   (`has_unknown_call_in_policies`), which Rust parses and Lean rejects. A document in which
+///   `unknown` only occurs as a string is compared.
 /// - Rust reads a struct or a uid from a JSON array (see `uses_serde_seq_form`). This is ignored only
 ///   when Lean rejects the document (`lean_rejects`), since Lean has no array form.
 /// - An object with an `__entity` array and a `type` or `id` key (see
 ///   `has_entity_array_beside_type_or_id`): Rust reads the uid from the array and Lean from `type`
 ///   and `id`, so any disagreement is possible.
 fn known_difference(json: &str, lean_rejects: bool) -> Option<&'static str> {
-    if has_unknown_call(json) {
+    if has_unknown_call(json) || has_unknown_call_in_policies(json) {
         return Some("partial values are not modeled in Lean");
     }
     if lean_rejects && uses_serde_seq_form(json) {

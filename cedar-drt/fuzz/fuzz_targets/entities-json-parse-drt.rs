@@ -247,7 +247,9 @@ fn known_difference(
             if msg.starts_with("json:")
                 && serde_json::from_str::<serde_json::Value>(json).is_err() =>
         {
-            Some("Rust does not check numbers and \\u escapes in the unknown keys of an entity; Lean does")
+            Some(
+                "Rust does not check numbers and \\u escapes in the unknown keys of an entity; Lean does",
+            )
         }
         (_, ValidationResponse::Error(_)) if uses_serde_seq_form(json) => {
             Some("Rust reads a struct from a JSON array (serde derive); Lean does not")

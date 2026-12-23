@@ -758,6 +758,32 @@ pub fn has_unknown_call(json: &str) -> bool {
     })
 }
 
+/// True if some string in the `policies` field of the JSON document `json` calls the function
+/// `unknown` (the text `unknown`, white space, then `(`). With the feature `partial-eval`, Rust has
+/// an extension function `unknown`, so such a policy parses and its evaluation is a partial value
+/// or an error; Lean has no such function and rejects the policy text.
+pub fn has_unknown_call_in_policies(json: &str) -> bool {
+    fn strings(v: &serde_json::Value, out: &mut Vec<String>) {
+        match v {
+            serde_json::Value::String(s) => out.push(s.clone()),
+            serde_json::Value::Array(a) => a.iter().for_each(|w| strings(w, out)),
+            serde_json::Value::Object(o) => o.values().for_each(|w| strings(w, out)),
+            _ => {}
+        }
+    }
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else {
+        return false;
+    };
+    let mut texts = vec![];
+    if let Some(p) = v.get("policies") {
+        strings(p, &mut texts);
+    }
+    texts.iter().any(|t| {
+        t.match_indices("unknown")
+            .any(|(i, w)| t[i + w.len()..].trim_start().starts_with('('))
+    })
+}
+
 /// True if `json` is a JSON document for `serde_json` in which some object has an `__entity` key
 /// whose value is an array, and also a `type` or an `id` key. Rust reads the uid from the array
 /// (serde's sequence form of `TypeAndId`) and ignores `type` and `id`; Lean reads `type` and `id`.
