@@ -196,6 +196,11 @@ def testsForUnicodeSpace :=
     -- U+200B and U+FEFF do not have the property, and are rejected by Rust's lexer
     testCountText "\u200bpermit(principal, action, resource);" none,
     testCountText "\ufeffpermit(principal, action, resource);" none,
+    -- longer than the default bound of `PolicyParser.parseStr` on the number of steps
+    test "40000 policies after normalizeSpaces" ⟨λ _ =>
+      checkEq ((Cedar.Frontend.parsePolicies?
+        (String.join (List.replicate 40000 "permit(principal,action,resource);"))).map List.length)
+        (some 40000)⟩,
     -- kept inside a string literal, also after an escaped quote
     testEvalText "permit(principal, action, resource) when { \"a\u00a0b\" == \"a b\" };" false,
     testEvalText "permit(principal, action, resource) when { \"\\\"\u00a0\" like \"\\\"\u00a0\" };" true,

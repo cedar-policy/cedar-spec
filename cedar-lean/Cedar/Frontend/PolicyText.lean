@@ -37,9 +37,16 @@ negated classes of the string and comment rules (the check `byteUnicodeValidated
 a string literal and a comment the characters are kept: there they are part of the token, in
 Rust and in Lean.
 
+`PolicyParser.parseStr` takes a bound `2 ^ k` on the number of steps of the parser, and fails when
+the bound is reached. With its default `k = 20`, a text of about 35,000 copies of
+`permit(principal,action,resource);` fails, and Rust accepts it. `parsePolicies?` passes
+`k = log2 (n + 1) + 7` for a text of `n` bytes (and at least 20), so the bound is at least 64 steps
+per byte. This margin is measured and not proved: the parser needs at most 2 steps per byte on
+that text, and at most 16 steps per byte on the nested texts measured (parentheses, sets,
+records, negations, `if`, sums and attribute accesses, nested up to 10,000 levels).
+
 Not modeled: the depth limit of `PolicySet::from_str_with_depth_limit`, and the stack overflow
-of Rust's recursive translation on deeply nested text. The parser runs at most `2 ^ 20` steps
-(the default of `PolicyParser.parseStr`), and fails on a longer text, which Rust accepts.
+of Rust's recursive translation on deeply nested text.
 -/
 
 namespace Cedar.Frontend
@@ -85,7 +92,8 @@ public def normalizeSpaces (src : String) : String :=
 text does not lex or parse, or if a policy does not translate (an invalid scope, effect or
 condition, or a slot). The ids of the policies are empty. -/
 public def parsePolicies? (src : String) : Option Spec.Policies := do
-  let cst ← _root_.PolicyParser.parseStr (normalizeSpaces src)
+  let src := normalizeSpaces src
+  let cst ← _root_.PolicyParser.parseStr src (max 20 (Nat.log2 (src.utf8ByteSize + 1) + 7))
   cst.toPolicies?
 
 /-- Rust names the policies of a text `policy0`, `policy1`, ... in order
