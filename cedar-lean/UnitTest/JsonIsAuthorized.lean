@@ -131,6 +131,12 @@ def testsForErrors :=
     testCall "an object entry that is not one policy"
       (call ("{\"staticPolicies\":{\"p\":" ++ str "permit(principal, action, resource); permit(principal, action, resource);" ++ "}}"))
       "failure",
+    testCall "a null context is a failure, as in Rust" (call "{}" (context := "null")) "failure",
+    testCall "a null attribute is a failure, as in Rust"
+      (call "{}" (entities := "[{\"uid\":" ++ alice ++ ",\"attrs\":{\"a\":null},\"parents\":[]}]"))
+      "failure",
+    testCall "an `__expr` escape in the context is a failure, as in Rust"
+      (call "{}" (context := "{\"a\":{\"__expr\":\"1\"}}")) "failure",
     testCall "a schema" (call "{}" (extra := ",\"schema\":\"entity User;\"")) "unsupported",
     testCall "a template"
       (call ("{\"templates\":{\"t\":" ++ str "permit(principal == ?principal, action, resource);" ++ "}}"))
