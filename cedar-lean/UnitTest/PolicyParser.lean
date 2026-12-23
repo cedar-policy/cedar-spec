@@ -151,6 +151,11 @@ def testsForErrors :=
     testSyntaxError "permit(principal, action: Action == Action::\"view\", resource);",
     -- `=` instead of `==` (Rust `InvalidSingleEq`)
     testTranslationError "permit(principal, action, resource) when { 1 = 1 };",
+    -- a number literal larger than `2 ^ 64 - 1` (Rust rejects it when it builds the CST); it is not
+    -- reduced modulo `2 ^ 64`
+    testTranslationError "permit(principal, action, resource) when { 18446744073709551616 == 0 };",
+    testTranslationError "permit(principal, action, resource) when { !24693794068965295866 || true };",
+    testTranslationError "permit(principal, action, resource) when { -18446744073709551616 == 0 };",
     -- more than four `!` (Rust `UnaryOpLimit`)
     testTranslationError "permit(principal, action, resource) when { !!!!!true };",
     -- templates are not supported yet (Rust parses this one as a template)
