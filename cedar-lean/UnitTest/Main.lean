@@ -24,6 +24,7 @@ import UnitTest.JsonEntities
 import UnitTest.JsonIsAuthorized
 import UnitTest.ApiFromJson
 import UnitTest.EntityText
+import UnitTest.SchemaText
 import UnitTest.Linker
 import UnitTest.PartialSchema
 import UnitTest.PolicyParser
@@ -44,6 +45,7 @@ def tests :=
   JsonIsAuthorized.tests ++
   ApiFromJson.tests ++
   EntityText.tests ++
+  SchemaText.tests ++
   Linker.tests ++
   PartialSchema.tests ++
   PolicyParser.tests ++
