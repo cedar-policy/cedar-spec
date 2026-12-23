@@ -69,8 +69,9 @@ must be a valid string literal) and then dropped.
 **Entities.** The `ancestors` of an entity are exactly its `parents`, and the transitive closure is
 computed by `Cedar.Api.Entities.fromEntities?`, as for the JSON format. Two declarations of the same
 entity are accepted when their attributes, parents and tags are equal, and are an error otherwise.
-An action entity (the basename of its type is `Action`) may have a parent that is not an action: the
-text format has no check on it, and the JSON format does.
+An action entity (the basename of its type is `Action`, in any namespace) must have only action
+parents; a parent of another type is an error (`actionParent`). Actions form their own hierarchy, as in
+the JSON format.
 
 Not modeled:
 - Parsing against a Cedar schema.
@@ -105,6 +106,8 @@ public inductive TextError where
   | duplicateEntity (uid : EntityUID)
   /-- The parents of the entities have a cycle. -/
   | cycle
+  /-- An action entity has a parent that is not an action. -/
+  | actionParent (uid parent : EntityUID)
 
 /-- A stable name for the kind of error, used by tests and differential testing. -/
 public def TextError.category : TextError → String
@@ -117,6 +120,7 @@ public def TextError.category : TextError → String
   | .extension _ => "extension"
   | .duplicateEntity _ => "duplicate"
   | .cycle => "cycle"
+  | .actionParent _ _ => "actionParent"
 
 public abbrev Result (α) := Except TextError α
 
@@ -251,6 +255,9 @@ def evalDecl (declared : List Name) (ns : List String) (d : Decl) :
   let ty ← liftName (declType? ns d.ref.path) (String.intercalate "::" d.ref.path)
   let uid : EntityUID := { ty := ty, eid := ← unescape d.ref.id }
   let parents ← d.parents.mapM (refToUid declared ns)
+  if uid.ty.id == "Action" then
+    if let some p := parents.find? (·.ty.id != "Action") then
+      throw (.actionParent uid p)
   let attrs ← evalMap declared ns d.attrs
   let tags ← evalMap declared ns d.tags
   .ok (uid, { attrs := attrs, ancestors := Set.make parents, tags := tags })

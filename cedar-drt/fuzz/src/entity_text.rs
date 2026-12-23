@@ -31,7 +31,16 @@ pub const KEYWORDS: &[&str] = &["namespace", "instance", "in", "tags", "true", "
 
 /// Words that are reserved in Cedar policies and that Cedar does not accept in an entity type.
 pub const RESERVED: &[&str] = &[
-    "if", "then", "else", "has", "like", "is", "__cedar", "principal", "action", "resource",
+    "if",
+    "then",
+    "else",
+    "has",
+    "like",
+    "is",
+    "__cedar",
+    "principal",
+    "action",
+    "resource",
     "context",
 ];
 
@@ -86,8 +95,23 @@ pub const IDS: &[&str] = &[
 
 /// Record keys and annotation keys.
 pub const KEYS: &[&str] = &[
-    "a", "b", "name", "age", "x", "if", "in", "tags", "namespace", "true", "false", "instance",
-    "__extn", "__entity", "Action", "_", "a1",
+    "a",
+    "b",
+    "name",
+    "age",
+    "x",
+    "if",
+    "in",
+    "tags",
+    "namespace",
+    "true",
+    "false",
+    "instance",
+    "__extn",
+    "__entity",
+    "Action",
+    "_",
+    "a1",
 ];
 
 /// Extension function names, with other names that are not extension functions.
@@ -155,7 +179,10 @@ pub const INTEGERS: &[&str] = &[
 
 /// White space between tokens. The first five are the white space of the format. The others are
 /// not, and a document that contains them is rejected.
-const SPACES: &[&str] = &[" ", "\n", "\t", "\r", "\u{c}", "  ", "\r\n", "\u{b}", "\u{a0}", "\u{2028}", "\u{feff}", "\u{85}"];
+const SPACES: &[&str] = &[
+    " ", "\n", "\t", "\r", "\u{c}", "  ", "\r\n", "\u{b}", "\u{a0}", "\u{2028}", "\u{feff}",
+    "\u{85}",
+];
 
 /// Comments, each ending in a line feed or a carriage return.
 const COMMENTS: &[&str] = &[
@@ -270,9 +297,17 @@ impl<'a, 'b> Gen<'a, 'b> {
         self.string(id)
     }
 
-    fn call_args(&mut self, depth: usize, pool: &[(&'static str, &'static str)]) -> arbitrary::Result<()> {
+    fn call_args(
+        &mut self,
+        depth: usize,
+        pool: &[(&'static str, &'static str)],
+    ) -> arbitrary::Result<()> {
         self.tok("(")?;
-        let n = if self.u.ratio(4, 5)? { 1 } else { self.u.int_in_range(0..=3)? };
+        let n = if self.u.ratio(4, 5)? {
+            1
+        } else {
+            self.u.int_in_range(0..=3)?
+        };
         for i in 0..n {
             if i > 0 {
                 self.tok(",")?;
@@ -292,7 +327,11 @@ impl<'a, 'b> Gen<'a, 'b> {
         Ok(())
     }
 
-    fn value(&mut self, depth: usize, pool: &[(&'static str, &'static str)]) -> arbitrary::Result<()> {
+    fn value(
+        &mut self,
+        depth: usize,
+        pool: &[(&'static str, &'static str)],
+    ) -> arbitrary::Result<()> {
         let max = if depth == 0 { 5 } else { 9 };
         match self.u.int_in_range(0..=max)? {
             0 => {
@@ -309,7 +348,9 @@ impl<'a, 'b> Gen<'a, 'b> {
                 let s = self.pick(IDS)?;
                 self.string(s)?;
             }
-            2 => self.out.push_str(if self.u.arbitrary()? { "true" } else { "false" }),
+            2 => self
+                .out
+                .push_str(if self.u.arbitrary()? { "true" } else { "false" }),
             3 | 4 => self.entity_ref(pool)?,
             5 => {
                 // An extension call.
@@ -348,7 +389,11 @@ impl<'a, 'b> Gen<'a, 'b> {
     }
 
     /// Writes `{ k: v, ... }`. Keys may repeat.
-    fn record(&mut self, depth: usize, pool: &[(&'static str, &'static str)]) -> arbitrary::Result<()> {
+    fn record(
+        &mut self,
+        depth: usize,
+        pool: &[(&'static str, &'static str)],
+    ) -> arbitrary::Result<()> {
         self.tok("{")?;
         let n = self.u.int_in_range(0..=4)?;
         for i in 0..n {
@@ -448,7 +493,11 @@ impl<'a, 'b> Gen<'a, 'b> {
             if self.u.ratio(1, 4)? {
                 self.annotations()?;
                 self.tok("namespace")?;
-                let ns = if self.valid { self.pick(&NAMESPACES[..4])? } else { self.pick(NAMESPACES)? };
+                let ns = if self.valid {
+                    self.pick(&NAMESPACES[..4])?
+                } else {
+                    self.pick(NAMESPACES)?
+                };
                 self.out.push_str(ns);
                 self.sp()?;
                 self.tok("{")?;
@@ -491,23 +540,21 @@ pub fn write_str(
         }
     }
     if wild && u.ratio(1, 16)? {
-        out.push_str(
-            u.choose(&[
-                "\\q",
-                "\\",
-                "\\u{110000}",
-                "\\u{d800}",
-                "\\u{}",
-                "\\u{1234567}",
-                "\\u0041",
-                "\\*",
-                "\\x41",
-                "\\x7f",
-                "\\x80",
-                "\\r",
-                "\\u{0000000a}",
-            ])?,
-        );
+        out.push_str(u.choose(&[
+            "\\q",
+            "\\",
+            "\\u{110000}",
+            "\\u{d800}",
+            "\\u{}",
+            "\\u{1234567}",
+            "\\u0041",
+            "\\*",
+            "\\x41",
+            "\\x7f",
+            "\\x80",
+            "\\r",
+            "\\u{0000000a}",
+        ])?);
     }
     out.push('"');
     Ok(())
