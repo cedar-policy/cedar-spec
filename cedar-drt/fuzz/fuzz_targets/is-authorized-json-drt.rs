@@ -541,6 +541,43 @@ fn extn_condition(u: &mut Unstructured<'_>) -> arbitrary::Result<String> {
     })
 }
 
+/// Returns an expression of random arithmetic, comparison, `like`, `has` and `in` operations over
+/// integer limits, strings and the request variables, as policy text. The evaluation of such a
+/// condition can overflow, fail on a type error or an absent attribute, or succeed.
+fn expr_text(u: &mut Unstructured<'_>, depth: u32) -> arbitrary::Result<String> {
+    const ATOMS: &[&str] = &[
+        "0", "1", "-1", "2", "9223372036854775807", "-9223372036854775808", "4611686018427387904",
+        "true", "false", "\"a\"", "\"\"", "\"a*\"", "principal", "resource", "action", "context",
+        "context.x", "principal.a", "principal.b", "principal.a.b", "User::\"a\"", "Group::\"g\"",
+        "Action::\"view\"", "[1, 2]", "{a: 1}", "{}", "[]", "ip(\"::1\")", "decimal(\"1.5\")",
+    ];
+    if depth == 0 || u.ratio(1, 4)? {
+        return Ok(u.choose(ATOMS)?.to_string());
+    }
+    let l = expr_text(u, depth - 1)?;
+    let r = expr_text(u, depth - 1)?;
+    Ok(match u.int_in_range(0..=17)? {
+        0 => format!("({l} + {r})"),
+        1 => format!("({l} - {r})"),
+        2 => format!("({l} * {r})"),
+        3 => format!("(-{l})"),
+        4 => format!("({l} < {r})"),
+        5 => format!("({l} <= {r})"),
+        6 => format!("({l} == {r})"),
+        7 => format!("({l} != {r})"),
+        8 => format!("({l} && {r})"),
+        9 => format!("({l} || {r})"),
+        10 => format!("(!{l})"),
+        11 => format!("(if {l} then {r} else {})", expr_text(u, depth - 1)?),
+        12 => format!("({l} in {r})"),
+        13 => format!("({l} like \"{}\")", u.choose(&["a", "*", "a*", "*a*", "\\*", ""])?),
+        14 => format!("({l} has {})", u.choose(&["a", "b", "x", "\"a b\"", "if"])?),
+        15 => format!("({l}.{})", u.choose(&["a", "b", "x"])?),
+        16 => format!("({l}).contains({r})"),
+        _ => format!("({l} is {})", u.choose(&["User", "Group", "Action"])?),
+    })
+}
+
 /// Writes a call whose policy text is assembled from lexical and syntactic corner cases: comments,
 /// annotations (repeated, with escapes, named like keywords), scopes with qualified names,
 /// escapes and slots, conditions with number limits and chained operators, and a missing or
@@ -557,6 +594,9 @@ fn write_text_call(u: &mut Unstructured<'_>, out: &mut String) -> arbitrary::Res
         for _ in 0..u.int_in_range(0..=2)? {
             if u.ratio(1, 4)? {
                 text.push_str(&extn_condition(u)?);
+            } else if u.ratio(1, 3)? {
+                let kw = u.choose(&["when", "unless"])?;
+                text.push_str(&format!(" {kw} {{ {} }}", expr_text(u, 3)?));
             } else {
                 text.push_str(u.choose(TEXT_CONDITIONS)?);
             }
