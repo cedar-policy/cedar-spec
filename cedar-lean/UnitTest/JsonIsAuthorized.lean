@@ -84,7 +84,12 @@ def testsForDecisions :=
       "deny [] []",
     testCall "a null schema is the same as no schema" (call "{}" (extra := ",\"schema\":null"))
       "deny [] []",
-    testCall "an empty array of policies" (call "{\"staticPolicies\":[]}") "deny [] []"
+    testCall "an empty array of policies" (call "{\"staticPolicies\":[]}") "deny [] []",
+    testCall "a no-break space separates tokens, as in Rust"
+      (call (withText "permit(principal,\u00a0action, resource);\u3000")) "allow [policy0] []",
+    testCall "a no-break space in a policy of the object form"
+      (call ("{\"staticPolicies\":{\"p\":" ++ str "\u00a0permit(principal, action, resource);" ++ "}}"))
+      "allow [p] []"
   ]
 
 def testsForErrors :=

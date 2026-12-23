@@ -46,8 +46,9 @@ which defines the documents it accepts. The document is
 
 `principal`, `action`, `resource` and `context` are read as in `Cedar.Frontend.Json.Request`, and
 `entities` as in `Cedar.Frontend.Json.Entities`. `staticPolicies` is the text of a set of policies,
-read by the verified policy parser (`PolicyParser.parseStr`) and translated by
-`Cst.Policies.toPolicies?`, or an object from policy ids to the text of one policy. The entities
+read by `Cedar.Frontend.parsePolicies?` (the verified policy parser `PolicyParser.parseStr`, after
+`normalizeSpaces`) and translated by `Cst.Policies.toPolicies?`, or an object from policy ids to
+the text of one policy. The entities
 read here have `ancestors` equal to the parents. The transitive closure of the entities and the
 check that the policy ids are distinct are done by `Cedar.Api`, as in Rust.
 
