@@ -383,3 +383,159 @@ pub fn write_extn_value(u: &mut Unstructured<'_>, out: &mut String) -> arbitrary
     }
     Ok(())
 }
+
+/// Keys that the formats under test read, used by [`near_miss`] to repeat a key with another
+/// value.
+const NEAR_MISS_KEYS: &[&str] = &[
+    "principal", "action", "resource", "context", "entities", "policies", "staticPolicies",
+    "templates", "templateLinks", "uid", "attrs", "parents", "tags", "type", "id", "__entity",
+    "__extn", "fn", "arg", "__expr", "sub", "Principal", "ID", "type ",
+];
+
+/// Values that [`near_miss`] puts in place of a value or after a repeated key.
+const NEAR_MISS_VALUES: &[&str] = &[
+    "null",
+    "true",
+    "0",
+    "-0",
+    "1.5",
+    "1e2",
+    "\"\"",
+    "\"a\"",
+    "\"User\"",
+    "[]",
+    "{}",
+    "[\"User\",\"a\"]",
+    "{\"type\":\"User\",\"id\":\"a\"}",
+    "{\"__entity\":{\"type\":\"User\",\"id\":\"a\"}}",
+    "{\"type\":\"User\"}",
+    "{\"id\":\"a\"}",
+    "{\"type\":\"Action\",\"id\":\"view\"}",
+    "{\"__extn\":{\"fn\":\"ip\",\"arg\":\"1.2.3.4\"}}",
+];
+
+/// Byte ranges of the string tokens of `text`, as `(start, end)` with `end` after the closing
+/// quote, and whether the token is followed by a colon (that is, it is an object key). The scan
+/// does not parse: an unterminated string is dropped.
+fn string_tokens(text: &str) -> Vec<(usize, usize, bool)> {
+    let bytes = text.as_bytes();
+    let mut tokens = Vec::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'"' {
+            i += 1;
+            continue;
+        }
+        let start = i;
+        i += 1;
+        while i < bytes.len() && bytes[i] != b'"' {
+            i += if bytes[i] == b'\\' { 2 } else { 1 };
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        i += 1;
+        let mut j = i;
+        while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+            j += 1;
+        }
+        tokens.push((start, i, j < bytes.len() && bytes[j] == b':'));
+    }
+    tokens
+}
+
+/// Applies one to three structural edits to JSON text without parsing it, so that repeated keys
+/// survive. The edits repeat a known key with another value inside a random object (at the start
+/// or at the end of the object), replace a string value with a value of another type, replace
+/// a key with a near-miss spelling (case, trailing space, prefix), and delete a key and its
+/// string value.
+pub fn near_miss(u: &mut Unstructured<'_>, text: String) -> arbitrary::Result<String> {
+    let mut text = text;
+    for _ in 0..u.int_in_range(1..=3)? {
+        let tokens = string_tokens(&text);
+        match u.int_in_range(0..=3)? {
+            0 => {
+                let opens: Vec<usize> = text.match_indices('{').map(|(i, _)| i).collect();
+                if opens.is_empty() {
+                    continue;
+                }
+                let at = *u.choose(&opens)?;
+                let key = *u.choose(NEAR_MISS_KEYS)?;
+                let value = *u.choose(NEAR_MISS_VALUES)?;
+                if u.arbitrary()? {
+                    let rest_empty = text[at + 1..].trim_start().starts_with('}');
+                    let sep = if rest_empty { "" } else { "," };
+                    text.insert_str(at + 1, &format!("\"{key}\":{value}{sep}"));
+                } else if let Some(close) = text[at..].find('}') {
+                    // the first closing brace after the opening one, which closes this object
+                    // when the object has no nested object before it
+                    let close = at + close;
+                    let sep = if text[at + 1..close].trim().is_empty() { "" } else { "," };
+                    text.insert_str(close, &format!("{sep}\"{key}\":{value}"));
+                }
+            }
+            1 => {
+                let values: Vec<_> = tokens.iter().filter(|t| !t.2).collect();
+                if values.is_empty() {
+                    continue;
+                }
+                let &(s, e, _) = *u.choose(&values)?;
+                text.replace_range(s..e, u.choose(NEAR_MISS_VALUES)?);
+            }
+            2 => {
+                let keys: Vec<_> = tokens.iter().filter(|t| t.2).collect();
+                if keys.is_empty() {
+                    continue;
+                }
+                let &(s, e, _) = *u.choose(&keys)?;
+                let key = text[s + 1..e - 1].to_string();
+                let new = match u.int_in_range(0..=4)? {
+                    0 => key.to_uppercase(),
+                    1 => format!("{key} "),
+                    2 => format!("_{key}"),
+                    3 => key.chars().take(key.chars().count().saturating_sub(1)).collect(),
+                    _ => format!("{key}s"),
+                };
+                text.replace_range(s + 1..e - 1, &new);
+            }
+            _ => {
+                // delete `"key":"value"` together with one separating comma, when both are plain
+                let keys: Vec<_> = tokens
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, t)| t.2)
+                    .map(|(i, _)| i)
+                    .collect();
+                if keys.is_empty() {
+                    continue;
+                }
+                let i = *u.choose(&keys)?;
+                let (s, e, _) = tokens[i];
+                let rest = &text[e..];
+                let Some(colon) = rest.find(':') else { continue };
+                let after = e + colon + 1;
+                let value_end = match text[after..].trim_start().chars().next() {
+                    Some('"') => tokens
+                        .iter()
+                        .find(|t| t.0 >= after && !t.2)
+                        .map(|t| t.1),
+                    Some(c) if c != '{' && c != '[' => text[after..]
+                        .find([',', '}', ']'])
+                        .map(|k| after + k),
+                    _ => None,
+                };
+                if let Some(end) = value_end {
+                    let end = if text[end..].starts_with(',') { end + 1 } else { end };
+                    text.replace_range(s..end, "");
+                }
+            }
+        }
+    }
+    Ok(text)
+}
+
+/// True if `DRT_NEARMISS` is set, which makes the targets apply [`near_miss`] to every generated
+/// text; otherwise it is applied to one text in eight.
+pub fn want_near_miss(u: &mut Unstructured<'_>) -> arbitrary::Result<bool> {
+    Ok(std::env::var_os("DRT_NEARMISS").is_some() || u.ratio(1, 8)?)
+}

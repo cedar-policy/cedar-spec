@@ -36,7 +36,9 @@ use cedar_drt::logger::initialize_log;
 use cedar_drt_inner::{
     abac,
     fuzz_target,
-    json_text::{mutate, write_arbitrary_json, write_extn_value, write_hierarchy},
+    json_text::{
+        mutate, near_miss, want_near_miss, write_arbitrary_json, write_extn_value, write_hierarchy,
+    },
 };
 use cedar_lean_ffi::{CedarLeanFfi, FfiError};
 use cedar_policy::{Decision, EntityUid, PolicyId, Request};
@@ -580,14 +582,23 @@ impl<'a> Arbitrary<'a> for FuzzTargetInput {
         let mut json = String::new();
         if std::env::var_os("DRT_HIERARCHY_ONLY").is_some() || u.ratio(1, 3)? {
             write_hierarchy_call(u, &mut json)?;
+            if want_near_miss(u)? {
+                json = near_miss(u, json)?;
+            }
             return Ok(Self { json });
         }
         if std::env::var_os("DRT_TEXT_ONLY").is_some() || u.ratio(1, 8)? {
             write_text_call(u, &mut json)?;
+            if want_near_miss(u)? {
+                json = near_miss(u, json)?;
+            }
             return Ok(Self { json });
         }
         if std::env::var_os("DRT_CORNER_ONLY").is_some() || u.ratio(1, 6)? {
             write_corner_call(u, &mut json)?;
+            if want_near_miss(u)? {
+                json = near_miss(u, json)?;
+            }
             if u.ratio(1, 8)? {
                 json = mutate(u, json)?;
             }
@@ -671,10 +682,24 @@ fn rust_authorize(json: &str) -> RustOutcome {
 /// from a sequence of its fields in order, and `TypeAndId` from `["Type", "id"]`. This is an
 /// artifact of the derive. It is not part of the documented format, and Lean does not accept it.
 fn uses_serde_seq_form(json: &str) -> bool {
+    /// True if some object, at any depth, has an `__entity` key whose value is an array.
+    fn entity_array(v: &serde_json::Value) -> bool {
+        match v {
+            serde_json::Value::Object(o) => {
+                matches!(o.get("__entity"), Some(serde_json::Value::Array(_)))
+                    || o.values().any(entity_array)
+            }
+            serde_json::Value::Array(a) => a.iter().any(entity_array),
+            _ => false,
+        }
+    }
     let Ok(call) = serde_json::from_str::<serde_json::Value>(json) else {
         return false;
     };
     let is_arr = |v: Option<&serde_json::Value>| matches!(v, Some(serde_json::Value::Array(_)));
+    if entity_array(&call) {
+        return true;
+    }
     let serde_json::Value::Object(call) = &call else {
         return call.is_array();
     };

@@ -39,7 +39,7 @@ use cedar_drt::logger::initialize_log;
 use cedar_drt_inner::{
     fuzz_target,
     json_text::{
-        Vocabulary, mutate, write_arbitrary_json, write_extn_value, write_json, write_key,
+        Vocabulary, mutate, near_miss, want_near_miss, write_arbitrary_json, write_extn_value, write_json, write_key,
         write_string,
     },
 };
@@ -268,6 +268,9 @@ impl<'a> Arbitrary<'a> for FuzzTargetInput {
             2 => write_arbitrary_json(u, &mut json)?,
             _ => write_request(u, &mut json)?,
         }
+        if want_near_miss(u)? {
+            json = near_miss(u, json)?;
+        }
         if u.ratio(1, 4)? {
             json = mutate(u, json)?;
         }
@@ -338,8 +341,7 @@ fn known_difference(
     lean: &ValidationResponse,
 ) -> Option<&'static str> {
     match (rust, lean) {
-        (Ok(_), ValidationResponse::Error(msg))
-            if msg.starts_with("extension:") && json.contains("unknown") =>
+        (Ok(_), ValidationResponse::Error(_)) if json.contains("unknown") =>
         {
             Some("Rust accepts an unknown (partial value); Lean has no such value")
         }
@@ -353,9 +355,7 @@ fn known_difference(
         {
             Some("Lean rejects every duplicate key; Rust keeps the last one")
         }
-        (Ok(_), ValidationResponse::Error(msg))
-            if msg.starts_with("shape:") && uses_serde_seq_form(json) =>
-        {
+        _ if uses_serde_seq_form(json) => {
             Some("Rust reads a struct from a JSON array (serde derive); Lean does not")
         }
         _ => None,

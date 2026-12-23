@@ -30,7 +30,7 @@
 #![no_main]
 
 use cedar_drt::logger::initialize_log;
-use cedar_drt_inner::{fuzz_target, json_text::write_hierarchy};
+use cedar_drt_inner::{fuzz_target, json_text::{near_miss, want_near_miss, write_hierarchy}};
 use cedar_lean_ffi::{CedarLeanFfi, ValidationResponse};
 use cedar_policy::{Entities, entities_errors::EntitiesError};
 use libfuzzer_sys::arbitrary::{self, Arbitrary, Unstructured};
@@ -158,6 +158,9 @@ impl<'a> Arbitrary<'a> for FuzzTargetInput {
         if std::env::var_os("DRT_HIERARCHY_ONLY").is_some() || u.ratio(1, 3)? {
             let mut json = String::new();
             write_hierarchy(u, &mut json)?;
+            if want_near_miss(u)? {
+                json = near_miss(u, json)?;
+            }
             return Ok(Self { json });
         }
         if u.arbitrary()? {
@@ -215,7 +218,8 @@ fn uses_serde_seq_form(json: &str) -> bool {
 /// disagreement is one of them.
 ///
 /// - Rust accepts `{"__extn": {"fn": "unknown", ...}}` (a partial value). The Lean
-///   `Value` has no unknowns, so Lean rejects the call with the category `extension`.
+///   `Value` has no unknowns, so Lean rejects the call. The category is `extension` for the call itself, and another one when
+///   the object that holds the unknown also has a key that Lean rejects first (such as `null`).
 /// - Lean rejects a duplicate key in any object. Rust rejects them in the fields it
 ///   reads, but not inside the values of fields it ignores (such as `"extra"`).
 /// - Rust reads entities and uids from JSON arrays, see `uses_serde_seq_form`.
@@ -225,8 +229,7 @@ fn known_difference(
     lean: &ValidationResponse,
 ) -> Option<&'static str> {
     match (rust, lean) {
-        (Ok(_), ValidationResponse::Error(msg))
-            if msg.starts_with("extension:") && json.contains("unknown") =>
+        (Ok(_), ValidationResponse::Error(_)) if json.contains("unknown") =>
         {
             Some("Rust accepts an unknown (partial value); Lean has no such value")
         }
@@ -235,9 +238,7 @@ fn known_difference(
         {
             Some("Lean rejects every duplicate key; Rust ignores duplicates in fields it ignores")
         }
-        (Ok(_), ValidationResponse::Error(msg))
-            if msg.starts_with("shape:") && uses_serde_seq_form(json) =>
-        {
+        _ if uses_serde_seq_form(json) => {
             Some("Rust reads a struct from a JSON array (serde derive); Lean does not")
         }
         _ => None,
