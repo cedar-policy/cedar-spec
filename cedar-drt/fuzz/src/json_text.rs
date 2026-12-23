@@ -278,8 +278,28 @@ pub fn write_hierarchy(
             }
         }
         out.push(']');
-        if u.ratio(1, 24)? {
-            out.push_str(",\"tags\":{\"t\":1}");
+        if u.ratio(1, 8)? {
+            // Tags: extension values, entity references, nested records, empty and escaped keys,
+            // and sometimes a repeated key.
+            out.push_str(",\"tags\":{");
+            let k = u.int_in_range(0..=3)?;
+            for t in 0..k {
+                if t > 0 {
+                    out.push(',');
+                }
+                let key = if u.ratio(1, 6)? { "t".to_string() } else { (*u.choose(IDS)?).to_string() };
+                out.push_str(&serde_json::to_string(&key).unwrap());
+                out.push(':');
+                match u.int_in_range(0..=5)? {
+                    0 => out.push('1'),
+                    1 => write_extn_value(u, out)?,
+                    2 => out.push_str("{\"__entity\":{\"type\":\"User\",\"id\":\"a\"}}"),
+                    3 => out.push_str("{\"x\":[1,\"s\",{\"y\":null}]}"),
+                    4 => out.push_str("\"s\""),
+                    _ => out.push_str("[]"),
+                }
+            }
+            out.push('}');
         }
         out.push('}');
     }
