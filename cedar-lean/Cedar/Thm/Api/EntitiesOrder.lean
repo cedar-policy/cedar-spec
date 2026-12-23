@@ -292,6 +292,102 @@ public theorem mapM_perm {α β ε : Type} (f : α → Except ε β) {l₁ l₂ 
     have ⟨r₃, h₃, p₃⟩ := ih₂ h₂
     exact ⟨r₃, h₃, p₂.trans p₃⟩
 
+/-- A list of pairs has *one value per key* when two of its entries with the same key have the same
+value. -/
+def OneValuePerKey {α β : Type} (l : List (α × β)) : Prop :=
+  ∀ (k : α) (v v' : β), (k, v) ∈ l → (k, v') ∈ l → v = v'
+
+theorem oneValuePerKey_perm {α β : Type} {l₁ l₂ : List (α × β)} :
+  l₁.Perm l₂ →
+  OneValuePerKey l₁ →
+  OneValuePerKey l₂
+:= λ hp h k v v' h₁ h₂ => h k v v' (hp.mem_iff.mpr h₁) (hp.mem_iff.mpr h₂)
+
+/-- If no entry of `l` differs from the first entry with its uid, `l` has one value per key. -/
+theorem oneValuePerKey_of_find?_none (l : List (Spec.EntityUID × Spec.EntityData)) :
+  l.find? (λ (u, d) =>
+    match l.find? (·.1 == u) with
+    | some (_, d₀) => d != d₀
+    | none => false) = none →
+  OneValuePerKey l
+:= by
+  intro hn k v v' h₁ h₂
+  have hall := List.find?_eq_none.mp hn
+  have first : ∀ w, (k, w) ∈ l → ∃ d₀, l.find? (·.1 == k) = some (k, d₀) ∧ w = d₀ := by
+    intro w hw
+    have hnp := hall (k, w) hw
+    cases hf : l.find? (·.1 == k) with
+    | none =>
+      have := List.find?_eq_none.mp hf (k, w) hw
+      simp at this
+    | some e =>
+      have hk : e.1 = k := by simpa using List.find?_some hf
+      have ⟨k', d₀⟩ := e
+      simp only at hk
+      subst hk
+      simp only [hf, bne_iff_ne, ne_eq, Classical.not_not] at hnp
+      exact ⟨d₀, rfl, hnp⟩
+  have ⟨d₁, hf₁, e₁⟩ := first v h₁
+  have ⟨d₂, hf₂, e₂⟩ := first v' h₂
+  rw [hf₁] at hf₂
+  simp only [Option.some.injEq, Prod.mk.injEq, true_and] at hf₂
+  rw [e₁, e₂, hf₂]
+
+/-- If `l` has one value per key, no entry of `l` differs from the first entry with its uid. -/
+theorem find?_none_of_oneValuePerKey (l : List (Spec.EntityUID × Spec.EntityData)) :
+  OneValuePerKey l →
+  l.find? (λ (u, d) =>
+    match l.find? (·.1 == u) with
+    | some (_, d₀) => d != d₀
+    | none => false) = none
+:= by
+  intro h
+  refine List.find?_eq_none.mpr ?_
+  intro ⟨u, d⟩ hx
+  cases hf : l.find? (·.1 == u) with
+  | none => simp [hf]
+  | some e =>
+    have hk : e.1 = u := by simpa using List.find?_some hf
+    have hm := List.mem_of_find?_eq_some hf
+    have ⟨u', d₀⟩ := e
+    simp only at hk
+    rw [hk] at hm
+    have hd := h u d d₀ hx hm
+    simp [hf, hd]
+
+/-- Two permutations of a list with one value per key build the same `Map`. -/
+theorem make_eq_of_perm_oneValuePerKey {l₁ l₂ : List (Spec.EntityUID × Spec.EntityData)} :
+  l₁.Perm l₂ →
+  OneValuePerKey l₁ →
+  Map.make l₁ = Map.make l₂
+:= by
+  intro hp hc
+  apply Map.find?_ext (Map.make_wf _) (Map.make_wf _)
+  intro k
+  rw [Map.make_find?_eq_list_find?, Map.make_find?_eq_list_find?]
+  cases h₁ : l₁.find? (λ x => x.fst == k) with
+  | none =>
+    have h₂ : l₂.find? (λ x => x.fst == k) = none :=
+      List.find?_eq_none.mpr λ x hx => List.find?_eq_none.mp h₁ x (hp.mem_iff.mpr hx)
+    rw [h₂]
+  | some e₁ =>
+    have hm₁ := List.mem_of_find?_eq_some h₁
+    have hk₁ : e₁.fst = k := by simpa using List.find?_some h₁
+    cases h₂ : l₂.find? (λ x => x.fst == k) with
+    | none =>
+      have := List.find?_eq_none.mp h₂ e₁ (hp.mem_iff.mp hm₁)
+      simp [hk₁] at this
+    | some e₂ =>
+      have hm₂ := hp.mem_iff.mpr (List.mem_of_find?_eq_some h₂)
+      have hk₂ : e₂.fst = k := by simpa using List.find?_some h₂
+      have ⟨k₁, v₁⟩ := e₁
+      have ⟨k₂, v₂⟩ := e₂
+      simp only at hk₁ hk₂
+      rw [hk₁] at hm₁
+      rw [hk₂] at hm₂
+      simp only [Option.map_some, Option.some.injEq]
+      exact hc k v₁ v₂ hm₁ hm₂
+
 /-- **The order of the array of entities does not matter.** For every arrays of JSON values `a` and
 `b` whose lists of elements are permutations of each other, if `entitiesOfJson (.arr a)` returns the
 store `m`, then `entitiesOfJson (.arr b)` returns `m`. A permutation of the array does not change
@@ -309,15 +405,17 @@ public theorem entitiesOfJson_perm (a b : Array Lean.Json) (m : Spec.Entities) :
   | ok es₁ =>
     have ⟨es₂, hd₂, hpe⟩ := mapM_perm _ hp hd
     simp only [hd, hd₂] at h ⊢
-    by_cases hl : (Map.make es₁).toList.length = es₁.length
-    · have hnd := Map.nodup_keys_of_length_make es₁ hl
-      have hmk := Map.make_eq_of_perm es₁ es₂ hpe hnd
-      simp only [hl, beq_self_eq_true, ↓reduceIte, Except.ok.injEq] at h
+    split at h
+    · contradiction
+    · rename_i hnone
+      simp only [Except.ok.injEq] at h
       subst h
-      have hl₂ : (Map.make es₂).toList.length = es₂.length := by
-        rw [← hmk, ← hpe.length_eq]; exact hl
-      simp only [hl₂, beq_self_eq_true, ↓reduceIte, hmk]
-    · simp only [beq_iff_eq, hl, ↓reduceIte] at h
-      split at h <;> contradiction
+      have hc₁ := oneValuePerKey_of_find?_none es₁ hnone
+      have hn₂ := find?_none_of_oneValuePerKey es₂ (oneValuePerKey_perm hpe hc₁)
+      split
+      · rename_i hx
+        have hc := hx.symm.trans hn₂
+        simp at hc
+      · exact congrArg Except.ok (make_eq_of_perm_oneValuePerKey hpe hc₁).symm
 
 end Cedar.Thm

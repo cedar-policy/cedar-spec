@@ -173,7 +173,13 @@ def testsForErrors :=
     testTranslationError "permit(principal, action, resource) when { {if: 1}.if == 1 };",
     testTranslationError "permit(principal, action, resource) when { context has if.a };",
     -- unknown method
-    testTranslationError "permit(principal, action, resource) when { [1].frobnicate() };"
+    testTranslationError "permit(principal, action, resource) when { [1].frobnicate() };",
+    -- an integer literal of 2^64 or more is rejected (Rust: lexer error); it is not read modulo 2^64
+    testTranslationError "permit(principal, action, resource) when { 92233720368547758808 == 1 };",
+    testTranslationError "permit(principal, action, resource) when { 18446744073709551616 == 0 };",
+    testTranslationError "permit(principal, action, resource) when { -18446744073709551616 == 0 };",
+    testTranslationError "permit(principal, action, resource) when { 9223372036854775808 == 1 };",
+    testCount "permit(principal, action, resource) when { -9223372036854775808 < 0 };" 1
   ]
 
 /-- `Cedar.Frontend.parsePolicies?` reads `src` as `n` policies. -/

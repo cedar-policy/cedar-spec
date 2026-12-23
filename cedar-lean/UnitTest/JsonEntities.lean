@@ -158,6 +158,15 @@ def testsForReject :=
       "[{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{},\"parents\":[],\"extra\":1e999}]" "json",
     testKind "lone surrogate in an unknown key of an entity"
       "[{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{},\"parents\":[],\"extra\":\"\\ud800\"}]" "json",
+    testKind "duplicate entity whose second copy has a parent"
+      "[{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{},\"parents\":[]},{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{},\"parents\":[{\"type\":\"A\",\"id\":\"y\"}]}]"
+      "duplicate",
+    testKind "identical duplicate entity is accepted"
+      "[{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{},\"parents\":[]},{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{},\"parents\":[]}]"
+      "ok",
+    testKind "duplicate entity with parents listed in another order is accepted"
+      "[{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{},\"parents\":[{\"type\":\"A\",\"id\":\"y\"},{\"type\":\"A\",\"id\":\"z\"}]},{\"uid\":{\"type\":\"A\",\"id\":\"x\"},\"attrs\":{},\"parents\":[{\"type\":\"A\",\"id\":\"z\"},{\"type\":\"A\",\"id\":\"y\"}]}]"
+      "ok",
     testAttrKind "null" "{\"a\": null}" "unsupported",
     testAttrKind "nested null" "{\"a\": [null]}" "unsupported",
     testAttrKind "__expr escape" "{\"a\": {\"__expr\": \"1 + 1\"}}" "unsupported",
