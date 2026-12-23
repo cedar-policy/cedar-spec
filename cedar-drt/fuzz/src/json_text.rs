@@ -263,6 +263,37 @@ pub fn write_hierarchy(
                 out.push('}');
             }
             1 => out.push_str("{\"a\":{\"__entity\":{\"type\":\"User\",\"id\":\"a\"}},\"b\":[1,{\"c\":null}]}"),
+            // Number edge cases (integer limits, exponents, `-0`, leading zeros) and repeated
+            // keys, in nested attribute values.
+            3 => {
+                out.push('{');
+                for t in 0..u.int_in_range(1..=3)? {
+                    if t > 0 {
+                        out.push(',');
+                    }
+                    out.push_str(&serde_json::to_string(*u.choose(IDS)?).unwrap());
+                    out.push(':');
+                    match u.int_in_range(0..=3)? {
+                        0 => out.push_str(u.choose(NUMBER_TOKENS)?),
+                        1 => {
+                            out.push('[');
+                            out.push_str(u.choose(NUMBER_TOKENS)?);
+                            out.push(',');
+                            out.push_str(u.choose(NUMBER_TOKENS)?);
+                            out.push(']');
+                        }
+                        2 => {
+                            out.push_str("{\"n\":");
+                            out.push_str(u.choose(NUMBER_TOKENS)?);
+                            out.push_str(",\"n\":");
+                            out.push_str(u.choose(NUMBER_TOKENS)?);
+                            out.push('}');
+                        }
+                        _ => write_arbitrary_json(u, out)?,
+                    }
+                }
+                out.push('}');
+            }
             _ => out.push_str("{}"),
         }
         out.push_str(",\"parents\":[");
