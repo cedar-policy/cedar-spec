@@ -146,6 +146,9 @@ def testsForErrors :=
     testSyntaxError "permit(principal, action, resource) when { 1 + };",
     testSyntaxError "permit(principal, action, resource) when { \"unterminated };",
     testSyntaxError "permit(principal, action, resource) when { 1 # 2 };",
+    -- a type annotation on a scope variable (Rust parses it and rejects it with `TypeConstraints`)
+    testSyntaxError "permit(principal: User, action, resource);",
+    testSyntaxError "permit(principal, action: Action == Action::\"view\", resource);",
     -- `=` instead of `==` (Rust `InvalidSingleEq`)
     testTranslationError "permit(principal, action, resource) when { 1 = 1 };",
     -- more than four `!` (Rust `UnaryOpLimit`)

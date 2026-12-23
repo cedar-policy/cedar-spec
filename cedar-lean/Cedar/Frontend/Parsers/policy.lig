@@ -122,14 +122,15 @@ variable_def_comma_tail :: List VariableDef
   | COMMA                                       { [] }
   | COMMA v=variable_def rest=variable_def_comma_tail { v :: rest }
 
--- VariableDef := AnyIdent (':' Name)? ('is' Add)? (RelOp Expr)?
--- CST VariableDef has no unused-type field; the ':' Name clause has no CST home.
+-- VariableDef := AnyIdent ('is' Add)? (RelOp Expr)?
+-- Rust's grammar also has a type annotation `(':' Name)?` after the variable, which the Rust
+-- CST to AST translation rejects whenever it is present (`ToASTErrorKind::TypeConstraints`,
+-- `to_type_constraint` in `cst_to_ast.rs`). The CST has no field for it, so this grammar does not
+-- have the clause, and a policy such as `permit(principal: User, action, resource);` fails to
+-- parse here.
 variable_def :: VariableDef
-  | varName=any_ident unused=opt_unused_type entity=opt_entity_type ineq=opt_ineq
+  | varName=any_ident entity=opt_entity_type ineq=opt_ineq
       { VariableDef.mk varName entity ineq }
-opt_unused_type :: Option Name
-  |                                             { none }
-  | COLON name=name                             { some name }
 opt_entity_type :: Option AddExpr
   |                                             { none }
   | IS entity=add                              { some entity }

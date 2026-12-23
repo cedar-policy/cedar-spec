@@ -90,6 +90,8 @@ def testsForDecisions :=
 def testsForErrors :=
   suite "isAuthorized errors"
   [
+    testCall "a type annotation on a scope variable is rejected, as in Rust"
+      (call (withText "permit(principal: User, action, resource);")) "failure",
     testCall "not JSON" "{" "malformed",
     testCall "not an object" "[]" "malformed",
     testCall "unknown top-level field" (call "{}" (extra := ",\"extra\":1")) "malformed",
