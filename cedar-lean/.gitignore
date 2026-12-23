@@ -8,3 +8,6 @@ lake-packages
 /Cedar/Frontend/Parsers/PolicyLexer.lean
 /Cedar/Frontend/Parsers/PolicyParser.lean
 /Cedar/Frontend/Parsers/PolicyVerified.lean
+/Cedar/Frontend/Parsers/EntitiesLexer.lean
+/Cedar/Frontend/Parsers/EntitiesParser.lean
+/Cedar/Frontend/Parsers/EntitiesVerified.lean

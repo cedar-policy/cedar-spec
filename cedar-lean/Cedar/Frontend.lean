@@ -22,10 +22,14 @@ module
  -/
 
 public import Cedar.Frontend.Cst
+public import Cedar.Frontend.EntityCst
+public import Cedar.Frontend.EntityText
 public import Cedar.Frontend.PolicyText
 public import Cedar.Frontend.TransitiveClosure
 public import Cedar.Frontend.Parsers.PolicyLexer
 public import Cedar.Frontend.Parsers.PolicyParser
+public import Cedar.Frontend.Parsers.EntitiesLexer
+public import Cedar.Frontend.Parsers.EntitiesParser
 public import Cedar.Frontend.Json.Request
 public import Cedar.Frontend.Json.Entities
 public import Cedar.Frontend.Json.IsAuthorizedInput

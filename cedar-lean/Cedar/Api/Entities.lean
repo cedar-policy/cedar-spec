@@ -18,6 +18,7 @@ module
 
 public import Cedar.Spec
 public import Cedar.Frontend.TransitiveClosure
+public import Cedar.Frontend.EntityText
 public import Cedar.Frontend.Json.Entities
 
 /-!
@@ -59,5 +60,14 @@ public def Entities.fromJsonStr? (json : String) :
   match Entities.fromEntities? (← Frontend.Json.parseEntities json) with
   | some es => .ok es
   | none => .error (.shape "the parents of the entities have a cycle")
+
+/-- Reads the text of entities in the format of `Cedar.Frontend.EntityText`, without a schema, with
+`Cedar.Frontend.EntityText.parseEntities`, and computes the closure with `Entities.fromEntities?`.
+A cycle in the parents is a `cycle` error. -/
+public def Entities.fromCedarStr? (src : String) :
+    Except Frontend.EntityText.TextError Entities := do
+  match Entities.fromEntities? (← Frontend.EntityText.parseEntities src) with
+  | some es => .ok es
+  | none => .error .cycle
 
 end Cedar.Api

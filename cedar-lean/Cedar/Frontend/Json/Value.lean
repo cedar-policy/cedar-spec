@@ -288,7 +288,7 @@ def mkUid (ty id : String) : ParseResult EntityUID :=
   | none => .error (.name ty)
 
 /-- Evaluates `fn(args)`. Rust looks the function up by name in the extension table. -/
-def callExtFn (f : String) (args : List Value) : ParseResult Value :=
+public def callExtFn (f : String) (args : List Value) : ParseResult Value :=
   match parseName? f with
   | some { id := id, path := [] } =>
     match id.toCedarExtFunction? <|> id.toCedarExtMethod? with

@@ -1,0 +1,186 @@
+%header {
+import Cedar.Frontend.EntityCst
+open Cedar.Frontend.EntityCst
+}
+%lexerheader {
+/-- Classify an identifier: a keyword of the format is read as its keyword token, and any other
+identifier is read as `IDENTIFIER`, with the proof that it is not a keyword. -/
+def entitiesKeywordOrIdentifier (value : String) : EntitiesTok :=
+  match value with
+  | "namespace" => .NAMESPACE
+  | "instance" => .INSTANCE
+  | "in" => .IN
+  | "tags" => .TAGS
+  | "true" => .TRUE
+  | "false" => .FALSE
+  | _ =>
+    if h : value ∈ keywords then
+      -- Unreachable: every element of `keywords` is matched above.
+      .NAMESPACE
+    else
+      .IDENTIFIER ⟨value, h⟩
+
+/-- Remove only the surrounding quotes. Escape sequences remain raw text. -/
+def entitiesStripStringQuotes (value : String) : String :=
+  ((value.drop 1).dropEnd 1).toString
+}
+%tokentype EntitiesTok
+%token NAMESPACE INSTANCE IN TAGS TRUE FALSE
+%token <{ s : String // s ∉ keywords }> IDENTIFIER
+%token <Nat> NUMBER
+%token <String> STRINGLIT
+%token AT COLONCOLON COLON COMMA SEMICOLON EQUALS MINUS
+%token LPAREN RPAREN LBRACE RBRACE LBRACKET RBRACKET
+%token EOF
+%eof EOF
+%lexer {
+  let ws = ' ' | '\t' | '\n' | '\r' | '\u000c'
+  let digit = ['0'-'9']
+  let identStart = ['a'-'z' 'A'-'Z' '_']
+  let identCont = ['a'-'z' 'A'-'Z' '0'-'9' '_']
+  | ws+                                             => skip
+  | "//" [^ '\n' '\r']* ("\n" | "\r")*              => skip
+  | identStart identCont* as value                  => { entitiesKeywordOrIdentifier value }
+  | digit+ as value                                 => { EntitiesTok.NUMBER value.toNat! }
+  | "\"" (("\\" [^ '\n']) | [^ '"' '\\'])* "\"" as value => { EntitiesTok.STRINGLIT (entitiesStripStringQuotes value) }
+  | "::"                                            => { EntitiesTok.COLONCOLON }
+  | "@"                                             => { EntitiesTok.AT }
+  | ","                                             => { EntitiesTok.COMMA }
+  | ";"                                             => { EntitiesTok.SEMICOLON }
+  | ":"                                             => { EntitiesTok.COLON }
+  | "="                                             => { EntitiesTok.EQUALS }
+  | "-"                                             => { EntitiesTok.MINUS }
+  | "("                                             => { EntitiesTok.LPAREN }
+  | ")"                                             => { EntitiesTok.RPAREN }
+  | "{"                                             => { EntitiesTok.LBRACE }
+  | "}"                                             => { EntitiesTok.RBRACE }
+  | "["                                             => { EntitiesTok.LBRACKET }
+  | "]"                                             => { EntitiesTok.RBRACKET }
+  eof => { EntitiesTok.EOF }
+}
+%option module_prefix Cedar.Frontend.Parsers
+%option compress_tables
+%option parseStr
+%start document
+%%
+
+-- Document := { Toplevel }
+document :: Document
+  | items=list(toplevel)                         { Document.mk items.toList }
+
+-- Toplevel := { Annotation } 'namespace' Path '{' { Decl } '}' | Decl
+toplevel :: Toplevel
+  | annotations=list(annotation) NAMESPACE path=path LBRACE decls=list(decl) RBRACE
+      { Toplevel.block annotations.toList path decls.toList }
+  | annotations=list(annotation) INSTANCE d=decl_rest
+      { Toplevel.bare (d annotations.toList) }
+
+-- Annotation := '@' Ident [ '(' STR ')' ]
+annotation :: Annotation
+  | AT key=ident                                { Annotation.mk key none }
+  | AT key=ident LPAREN value=STRINGLIT RPAREN  { Annotation.mk key (some value) }
+
+-- Decl := { Annotation } 'instance' EntityRef [ 'in' Parents ] [ [ '=' ] Record ] [ 'tags' Record ] ';'
+decl :: Decl
+  | annotations=list(annotation) INSTANCE d=decl_rest   { d annotations.toList }
+
+-- What follows the keyword `instance` of a declaration. It is a function of the annotations.
+decl_rest :: (List Annotation → Decl)
+  | ref=entity_ref parents=opt_parents attrs=opt_attrs tags=opt_tags SEMICOLON
+      { fun annotations => Decl.mk annotations ref parents attrs tags }
+
+-- [ 'in' Parents ]
+opt_parents :: List EntityRef
+  |                                             { [] }
+  | IN rs=parents                               { rs }
+-- Parents := EntityRef | '[' Comma<EntityRef> ']'
+parents :: List EntityRef
+  | r=entity_ref                                { [r] }
+  | LBRACKET rs=ref_list RBRACKET               { rs }
+ref_list :: List EntityRef
+  |                                             { [] }
+  | r=entity_ref rest=ref_list_tail             { r :: rest }
+ref_list_tail :: List EntityRef
+  |                                             { [] }
+  | COMMA                                       { [] }
+  | COMMA r=entity_ref rest=ref_list_tail       { r :: rest }
+
+-- [ [ '=' ] Record ]
+opt_attrs :: List Field
+  |                                             { [] }
+  | LBRACE fs=field_list RBRACE                 { fs }
+  | EQUALS LBRACE fs=field_list RBRACE          { fs }
+-- [ 'tags' Record ]
+opt_tags :: List Field
+  |                                             { [] }
+  | TAGS LBRACE fs=field_list RBRACE            { fs }
+
+-- EntityRef := Ident { '::' Ident } '::' STR
+-- Left-factored: the segments are read one at a time, and the final `:: STR` ends the reference.
+entity_ref :: EntityRef
+  | first=ident rest=entity_ref_tail            { rest [first] }
+entity_ref_tail :: (List String → EntityRef)
+  | COLONCOLON id=STRINGLIT                     { fun path => EntityRef.mk path id }
+  | COLONCOLON next=ident rest=entity_ref_tail  { fun path => rest (path ++ [next]) }
+
+-- Path := Ident { '::' Ident }
+path :: List String
+  | first=ident rest=path_tail                  { first :: rest }
+path_tail :: List String
+  |                                             { [] }
+  | COLONCOLON next=ident rest=path_tail        { next :: rest }
+
+-- Ident := IDENTIFIER | 'namespace' | 'instance' | 'in' | 'tags' | 'true' | 'false'
+ident :: String
+  | id=IDENTIFIER                               { id.val }
+  | NAMESPACE                                   { "namespace" }
+  | INSTANCE                                    { "instance" }
+  | IN                                          { "in" }
+  | TAGS                                        { "tags" }
+  | TRUE                                        { "true" }
+  | FALSE                                       { "false" }
+
+-- Comma<Field> and Field := Key ':' Value
+field_list :: List Field
+  |                                             { [] }
+  | f=field rest=field_list_tail                { f :: rest }
+field_list_tail :: List Field
+  |                                             { [] }
+  | COMMA                                       { [] }
+  | COMMA f=field rest=field_list_tail          { f :: rest }
+field :: Field
+  | k=key COLON v=value                         { Field.mk k v }
+
+-- Key := Ident | STR
+key :: Key
+  | id=ident                                    { Key.ident id }
+  | s=STRINGLIT                                 { Key.str s }
+
+-- Value := NUMBER | '-' NUMBER | STR | 'true' | 'false' | EntityRef | '[' Comma<Value> ']'
+--        | Record | Ident '(' Comma<Value> ')'
+-- A value that begins with an identifier is an entity reference or a call, which are told apart
+-- by what follows the first segment. `true` and `false` alone are Boolean literals.
+value :: Value
+  | n=NUMBER                                    { Value.int false n }
+  | MINUS n=NUMBER                              { Value.int true n }
+  | s=STRINGLIT                                 { Value.str s }
+  | TRUE                                        { Value.bool true }
+  | FALSE                                       { Value.bool false }
+  | LBRACKET vs=value_list RBRACKET             { Value.set vs }
+  | LBRACE fs=field_list RBRACE                 { Value.record fs }
+  | first=ident rest=value_after_ident          { rest first }
+-- After the first segment: the arguments of a call, whose function name has a single segment, or
+-- the rest of an entity reference.
+value_after_ident :: (String → Value)
+  | LPAREN args=value_list RPAREN               { fun fn => Value.call fn args }
+  | COLONCOLON id=STRINGLIT                     { fun first => Value.ref (EntityRef.mk [first] id) }
+  | COLONCOLON next=ident rest=entity_ref_tail  { fun first => Value.ref (rest [first, next]) }
+
+-- Comma<Value>
+value_list :: List Value
+  |                                             { [] }
+  | v=value rest=value_list_tail                { v :: rest }
+value_list_tail :: List Value
+  |                                             { [] }
+  | COMMA                                       { [] }
+  | COMMA v=value rest=value_list_tail          { v :: rest }

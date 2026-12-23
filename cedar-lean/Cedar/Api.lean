@@ -41,6 +41,6 @@ rejects a cycle, so such a store never reaches the authorizer. `Cedar.Api.isAuth
 (`Cedar.Thm.isAuthorized_eq_spec` and `Cedar.Thm.isAuthorized_complete`).
 
 The functions `fromJsonStr?` and `fromStr?` load each input from its text with the frontend parsers
-and establish its invariant. `Cedar.Api.JsonInterface.isAuthorized` loads all the inputs of an
+and establish its invariant. `Entities.fromCedarStr?` does the same for the text entity format. `Cedar.Api.JsonInterface.isAuthorized` loads all the inputs of an
 authorization from one JSON document and evaluates them.
 -/
