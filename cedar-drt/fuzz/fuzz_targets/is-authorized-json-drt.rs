@@ -36,7 +36,7 @@ use cedar_drt::logger::initialize_log;
 use cedar_drt_inner::{
     abac,
     fuzz_target,
-    json_text::{mutate, write_arbitrary_json, write_hierarchy},
+    json_text::{mutate, write_arbitrary_json, write_extn_value, write_hierarchy},
 };
 use cedar_lean_ffi::{CedarLeanFfi, FfiError};
 use cedar_policy::{Decision, EntityUid, PolicyId, Request};
@@ -368,7 +368,13 @@ fn write_corner_context(u: &mut Unstructured<'_>, out: &mut String) -> arbitrary
             out.push(',');
         }
         first = false;
-        out.push_str(&format!("\"{key}\":{}", u.choose(vals)?));
+        if (key == "d" || key == "i") && u.ratio(1, 3)? {
+            // a near-miss of the syntax of the extension type
+            out.push_str(&format!("\"{key}\":"));
+            write_extn_value(u, out)?;
+        } else {
+            out.push_str(&format!("\"{key}\":{}", u.choose(vals)?));
+        }
     }
     out.push('}');
     Ok(())
@@ -508,6 +514,31 @@ const TEXT_CONDITIONS: &[&str] = &[
 ];
 const TEXT_TAILS: &[&str] = &[";", ";\n", "; ", ";;", "", " ;", ";//c", ";/*", ";\u{e9}", "\u{0}"];
 
+/// Returns a `when` clause that applies an extension constructor to a near-miss argument (taken
+/// from `write_extn_value`) and compares or tests the result, as policy text.
+fn extn_condition(u: &mut Unstructured<'_>) -> arbitrary::Result<String> {
+    let mut json = String::new();
+    write_extn_value(u, &mut json)?;
+    let call = match serde_json::from_str::<serde_json::Value>(&json) {
+        Ok(v) => {
+            let v = v.get("__extn").cloned().unwrap_or(v);
+            match (v.get("fn").and_then(|f| f.as_str()), v.get("arg").and_then(|a| a.as_str())) {
+                (Some(f), Some(a)) => format!("{f}({})", serde_json::Value::String(a.to_string())),
+                _ => "1".to_string(),
+            }
+        }
+        Err(_) => "1".to_string(),
+    };
+    Ok(match u.int_in_range(0..=5)? {
+        0 => format!(" when {{ {call} == {call} }}"),
+        1 => format!(" when {{ {call}.isIpv4() }}"),
+        2 => format!(" when {{ {call}.lessThan({call}) }}"),
+        3 => format!(" when {{ {call}.isInRange({call}) }}"),
+        4 => format!(" when {{ {call}.toDays() == 0 }}"),
+        _ => format!(" when {{ context.x == {call} }}"),
+    })
+}
+
 /// Writes a call whose policy text is assembled from lexical and syntactic corner cases: comments,
 /// annotations (repeated, with escapes, named like keywords), scopes with qualified names,
 /// escapes and slots, conditions with number limits and chained operators, and a missing or
@@ -522,7 +553,11 @@ fn write_text_call(u: &mut Unstructured<'_>, out: &mut String) -> arbitrary::Res
         text.push_str(u.choose(TEXT_EFFECTS)?);
         text.push_str(u.choose(TEXT_SCOPES)?);
         for _ in 0..u.int_in_range(0..=2)? {
-            text.push_str(u.choose(TEXT_CONDITIONS)?);
+            if u.ratio(1, 4)? {
+                text.push_str(&extn_condition(u)?);
+            } else {
+                text.push_str(u.choose(TEXT_CONDITIONS)?);
+            }
         }
         text.push_str(u.choose(TEXT_TAILS)?);
         text.push_str(u.choose(&["\n", " ", "", "\r\n", "\n// c\n", "\n/* c */\n"])?);
