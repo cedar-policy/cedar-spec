@@ -327,4 +327,7 @@ public def decEntitySchemaEntry (e₁ e₂: EntitySchemaEntry) : Decidable (e₁
 
 public instance : DecidableEq EntitySchemaEntry := decEntitySchemaEntry
 
+deriving instance DecidableEq for ActionSchemaEntry
+deriving instance DecidableEq for Schema
+
 end Cedar.Validation

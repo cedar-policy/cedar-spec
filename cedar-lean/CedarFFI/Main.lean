@@ -280,6 +280,47 @@ private def asCompleteSchema (ps : PartialSchema) : Except String Schema :=
       | .error e => .error s!"{e.category}")
 
 /--
+  `req`: the UTF-8 bytes of a schema in the Cedar schema text format (not a protobuf)
+
+  Reads the schema with `Cedar.Api.Schema.fromCedarStr?` and returns a string containing JSON: `ok`
+  if the text is a complete schema, or `error` with `"<category>"`, where the categories are those
+  of `SchemaError.category`.
+-/
+@[export parseSchemaCedar] unsafe def parseSchemaCedarFFI (req : ByteArray) : String :=
+  runFfiM do
+    let some src := String.fromUTF8? req | throw "input is not valid UTF-8"
+    runAndTime (λ () =>
+      match Cedar.Api.Schema.fromCedarStr? src with
+      | .ok _ => (.ok () : Except String Unit)
+      | .error e => .error s!"{e.category}")
+
+/--
+  `src`: the UTF-8 bytes of a schema in the Cedar schema text format (not a protobuf)
+  `schema`: binary protobuf for the `Schema` that Rust read from the same text
+
+  Reads the text as in `parseSchemaCedar` and compares the result with `schema`, decoded by
+  `Proto.Schema.toSchema`, using the equality on `Cedar.Validation.Schema`. Returns a string
+  containing JSON: `ok` if Lean accepts the text and reads the same schema, `error` with
+  `"<category>"` if Lean rejects it, or `"mismatch: ..."` with the entity types and actions whose
+  entries differ if it reads a different schema.
+-/
+@[export parseSchemaCedarEq] unsafe def parseSchemaCedarEqFFI (src : ByteArray) (schema : ByteArray) : String :=
+  runFfiM do
+    let some src := String.fromUTF8? src | throw "input is not valid UTF-8"
+    let rust ← loadProtobufSchema schema
+    runAndTime (λ () =>
+      match Cedar.Api.Schema.fromCedarStr? src with
+      | .ok lean =>
+        if lean = rust then (.ok () : Except String Unit)
+        else
+          let ets := (lean.ets.keys.toList ++ rust.ets.keys.toList).filter
+            (λ k => lean.ets.find? k != rust.ets.find? k)
+          let acts := (lean.acts.keys.toList ++ rust.acts.keys.toList).filter
+            (λ k => lean.acts.find? k != rust.acts.find? k)
+          .error s!"mismatch: the entity types {repr ets} and the actions {repr acts} differ"
+      | .error e => .error s!"{e.category}")
+
+/--
   `req`: the UTF-8 bytes of a JSON document (not a protobuf)
 
   Runs `Cedar.Api.JsonInterface.isAuthorized` on the document of the JSON interface, and

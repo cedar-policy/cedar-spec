@@ -401,6 +401,12 @@ test = false
 doc = false
 
 [[bin]]
+name = "schema-cedar-parse-drt"
+path = "fuzz_targets/schema-cedar-parse-drt.rs"
+test = false
+doc = false
+
+[[bin]]
 name = "is-authorized-json-drt"
 path = "fuzz_targets/is-authorized-json-drt.rs"
 test = false

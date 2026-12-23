@@ -237,6 +237,8 @@ unsafe extern "C" {
     fn parseEntitiesJsonEq(json: *mut lean_object, es: *mut lean_object) -> *mut lean_object;
     fn parseEntitiesCedar(req: *mut lean_object) -> *mut lean_object;
     fn parseEntitiesCedarEq(src: *mut lean_object, es: *mut lean_object) -> *mut lean_object;
+    fn parseSchemaCedar(req: *mut lean_object) -> *mut lean_object;
+    fn parseSchemaCedarEq(src: *mut lean_object, schema: *mut lean_object) -> *mut lean_object;
     fn isAuthorizedJson(req: *mut lean_object) -> *mut lean_object;
     fn validateEntitiesPartialSchema(req: *mut lean_object) -> *mut lean_object;
     fn validateRequestPartialSchema(req: *mut lean_object) -> *mut lean_object;
@@ -1376,6 +1378,57 @@ impl CedarLeanFfi {
         entities: &Entities,
     ) -> Result<ValidationResponse, FfiError> {
         Ok(self.parse_entities_cedar_eq_timed(src, entities)?.take_result())
+    }
+
+    /// Calls the lean backend to read `src` in the Cedar schema text format. The result is
+    /// `Ok(())` if Lean accepts the text as a complete schema, and `Error("<category>")`
+    /// otherwise, where the categories are those of `SchemaError.category`.
+    pub fn parse_schema_cedar_timed(
+        &self,
+        src: &str,
+    ) -> Result<TimedResult<ValidationResponse>, FfiError> {
+        let response = unsafe {
+            call_lean_ffi_function(
+                parseSchemaCedar,
+                OwnedLeanObject::new_array_from_buf(src.as_bytes()),
+            )
+        };
+        match response.as_borrowed().deserialize_into()? {
+            ResultDef::Ok(res) => Ok(TimedResult::from_def(res)),
+            ResultDef::Error(s) => Err(FfiError::LeanBackendError(s)),
+        }
+    }
+    pub fn parse_schema_cedar(&self, src: &str) -> Result<ValidationResponse, FfiError> {
+        Ok(self.parse_schema_cedar_timed(src)?.take_result())
+    }
+
+    /// Calls the lean backend to read `src` as in `parse_schema_cedar` and to compare the schema
+    /// that Lean reads with `schema`, which Rust read from the same text. The result is `Ok(())`
+    /// if Lean accepts the text and reads the same schema, `Error("<category>")` if Lean rejects
+    /// it, and `Error("mismatch: ...")` if Lean reads a different schema.
+    pub fn parse_schema_cedar_eq_timed(
+        &self,
+        src: &str,
+        schema: &Schema,
+    ) -> Result<TimedResult<ValidationResponse>, FfiError> {
+        let response = unsafe {
+            call_lean_ffi_takes_obj_and_protobuf(
+                parseSchemaCedarEq,
+                OwnedLeanObject::new_array_from_buf(src.as_bytes()),
+                &cedar_policy::proto::models::Schema::from(schema),
+            )
+        };
+        match response.as_borrowed().deserialize_into()? {
+            ResultDef::Ok(res) => Ok(TimedResult::from_def(res)),
+            ResultDef::Error(s) => Err(FfiError::LeanBackendError(s)),
+        }
+    }
+    pub fn parse_schema_cedar_eq(
+        &self,
+        src: &str,
+        schema: &Schema,
+    ) -> Result<ValidationResponse, FfiError> {
+        Ok(self.parse_schema_cedar_eq_timed(src, schema)?.take_result())
     }
 
     /// Calls the lean backend to run `Cedar.Api.JsonInterface.isAuthorized` on `json`, the

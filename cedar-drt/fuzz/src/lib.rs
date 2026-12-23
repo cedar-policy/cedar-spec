@@ -28,6 +28,7 @@ pub mod pst_equiv;
 pub mod pst_gen;
 pub mod roundtrip_entities;
 pub mod schema_link;
+pub mod schema_text;
 pub mod schemas;
 pub mod symcc;
 pub mod tpe;
