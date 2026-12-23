@@ -23,6 +23,7 @@ public import Cedar.Frontend.Cst.ToAst
 public import Cedar.Frontend.Parsers.PolicyVerified
 public import Cedar.Thm.Frontend.EntitiesParser
 public import Cedar.Thm.Frontend.Parser
+public import Cedar.Thm.Frontend.SchemaParser
 public import Cedar.Thm.Frontend.Translation.AuxSound
 public import Cedar.Thm.Frontend.Translation.ExprTranslation
 public import Cedar.Thm.Frontend.Translation.PolicyToExpr

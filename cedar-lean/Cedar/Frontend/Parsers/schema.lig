@@ -1,0 +1,268 @@
+%header {
+import Cedar.Frontend.SchemaCst
+open Cedar.Frontend.SchemaCst
+}
+%lexerheader {
+/-- Classify an identifier: a keyword of the format is read as its keyword token, and any other
+identifier is read as `IDENTIFIER`, with the proof that it is not a keyword. -/
+def schemaKeywordOrIdentifier (value : String) : SchemaTok :=
+  match value with
+  | "namespace" => .NAMESPACE
+  | "external" => .EXTERNAL
+  | "entity" => .ENTITY
+  | "in" => .IN
+  | "type" => .TYPE
+  | "Set" => .SET
+  | "appliesTo" => .APPLIESTO
+  | "principal" => .PRINCIPAL
+  | "action" => .ACTION
+  | "resource" => .RESOURCE
+  | "context" => .CONTEXT
+  | "attributes" => .ATTRIBUTES
+  | "tags" => .TAGS
+  | "Long" => .LONG
+  | "String" => .STRING
+  | "Bool" => .BOOL
+  | "enum" => .ENUM
+  | _ =>
+    if h : value ∈ keywords then
+      -- Unreachable: every element of `keywords` is matched above.
+      .NAMESPACE
+    else
+      .IDENTIFIER ⟨value, h⟩
+
+/-- Remove only the surrounding quotes. Escape sequences remain raw text. -/
+def schemaStripStringQuotes (value : String) : String :=
+  ((value.drop 1).dropEnd 1).toString
+}
+%tokentype SchemaTok
+%token NAMESPACE EXTERNAL ENTITY IN TYPE SET APPLIESTO
+%token PRINCIPAL ACTION RESOURCE CONTEXT
+%token ATTRIBUTES TAGS LONG STRING BOOL ENUM
+%token <{ s : String // s ∉ keywords }> IDENTIFIER
+%token <String> STRINGLIT
+%token COMMA SEMICOLON COLON COLONCOLON
+%token LBRACE RBRACE LBRACKET RBRACKET
+%token LANGLE RANGLE EQUALS QUESTION AT LPAREN RPAREN
+%token EOF
+%eof EOF
+%lexer {
+  let ws = ' ' | '\t' | '\n' | '\r' | '\u000b' | '\u000c'
+  let identStart = ['a'-'z' 'A'-'Z' '_']
+  let identCont = ['a'-'z' 'A'-'Z' '0'-'9' '_']
+  | ws+                                             => skip
+  | "//" [^ '\n' '\r']* ("\n" | "\r")*              => skip
+  | identStart identCont* as value                  => { schemaKeywordOrIdentifier value }
+  | "\"" (("\\" [^ '\n']) | [^ '"' '\\'])* "\"" as value => { SchemaTok.STRINGLIT (schemaStripStringQuotes value) }
+  | "::"                                            => { SchemaTok.COLONCOLON }
+  | ","                                             => { SchemaTok.COMMA }
+  | ";"                                             => { SchemaTok.SEMICOLON }
+  | ":"                                             => { SchemaTok.COLON }
+  | "{"                                             => { SchemaTok.LBRACE }
+  | "}"                                             => { SchemaTok.RBRACE }
+  | "["                                             => { SchemaTok.LBRACKET }
+  | "]"                                             => { SchemaTok.RBRACKET }
+  | "<"                                             => { SchemaTok.LANGLE }
+  | ">"                                             => { SchemaTok.RANGLE }
+  | "="                                             => { SchemaTok.EQUALS }
+  | "?"                                             => { SchemaTok.QUESTION }
+  | "@"                                             => { SchemaTok.AT }
+  | "("                                             => { SchemaTok.LPAREN }
+  | ")"                                             => { SchemaTok.RPAREN }
+  eof => { SchemaTok.EOF }
+}
+%option module_prefix Cedar.Frontend.Parsers
+%option compress_tables
+%option parseStr
+%start schema
+%%
+
+-- Schema := { Namespace }
+schema :: Schema
+  | ns=list(namespace)                          { Schema.mk ns.toList }
+
+-- Annotation := '@' AnyIdent [ '(' STR ')' ]
+annotation :: Annotation
+  | AT key=any_ident                            { Annotation.mk key none }
+  | AT key=any_ident LPAREN value=STRINGLIT RPAREN { Annotation.mk key (some value) }
+
+-- Namespace := { Annotation } 'namespace' Path '{' { Annotated<Decl> } '}' | Annotated<Decl>
+-- A declaration outside of a block carries its own annotations, and the namespace has none.
+namespace :: Annotated Namespace
+  | annotations=list(annotation) NAMESPACE p=path LBRACE decls=list(annotated_decl) RBRACE
+      { Annotated.mk (Namespace.mk (some p) decls.toList) annotations.toList }
+  | annotations=list(annotation) d=decl
+      { Annotated.mk (Namespace.mk none [Annotated.mk d annotations.toList]) [] }
+
+annotated_decl :: Annotated Declaration
+  | annotations=list(annotation) d=decl         { Annotated.mk d annotations.toList }
+
+-- Decl := Entity | Action | TypeDecl
+decl :: Declaration
+  | e=entity                                    { Declaration.entity e }
+  | a=action                                    { Declaration.action a }
+  | TYPE i=ident EQUALS t=type SEMICOLON        { Declaration.type i t }
+
+-- Entity := 'external' 'entity' Idents [ 'in' EntTypes ] ';'
+--         | 'entity' Idents [ 'in' EntTypes ] [ [ '=' ] '{' [ AttrDecls ] '}' ] [ 'tags' Type ] ';'
+--         | 'entity' Idents 'enum' '[' Eids ']' ';'
+entity :: EntityDecl
+  | EXTERNAL ENTITY names=idents members=opt_member_of SEMICOLON
+      { EntityDecl.external names members }
+  | ENTITY names=idents members=opt_member_of body=opt_entity_body tags=opt_tags SEMICOLON
+      { EntityDecl.standard names members body tags }
+  | ENTITY names=idents ENUM LBRACKET choices=eids RBRACKET SEMICOLON
+      { EntityDecl.enum names choices }
+opt_member_of :: List Path
+  |                                             { [] }
+  | IN ets=ent_types                            { ets }
+opt_entity_body :: List (Annotated AttrDecl)
+  |                                             { [] }
+  | LBRACE attrs=opt_attr_decls RBRACE          { attrs }
+  | EQUALS LBRACE attrs=opt_attr_decls RBRACE   { attrs }
+opt_tags :: Option SType
+  |                                             { none }
+  | TAGS t=type                                 { some t }
+
+-- Action := 'external' 'action' Names [ 'in' QualNameOrQualNames ] ';'
+--         | 'action' Names [ 'in' QualNameOrQualNames ] [ 'appliesTo' '{' AppDecls '}' ]
+--           [ 'attributes' '{' '}' ] ';'
+action :: ActionDecl
+  | EXTERNAL ACTION names=names parents=opt_parents SEMICOLON
+      { ActionDecl.external names parents }
+  | ACTION names=names parents=opt_parents apps=opt_applies_to opt_action_attrs SEMICOLON
+      { ActionDecl.defined names parents apps }
+opt_parents :: Option (List QualName)
+  |                                             { none }
+  | IN qns=qual_name_or_qual_names              { some qns }
+opt_applies_to :: Option (List AppDecl)
+  |                                             { none }
+  | APPLIESTO LBRACE ds=app_decls RBRACE        { some ds }
+opt_action_attrs :: Unit
+  |                                             { () }
+  | ATTRIBUTES LBRACE RBRACE                    { () }
+
+-- AppDecls := ( ( 'principal' | 'resource' ) ':' EntTypes | 'context' ':' ( Path | RecType ) )
+--             [ ',' | ',' AppDecls ]
+app_decls :: List AppDecl
+  | pr=principal_or_resource COLON ets=ent_types rest=app_decls_tail
+      { AppDecl.pr pr ets :: rest }
+  | CONTEXT COLON p=path rest=app_decls_tail
+      { AppDecl.contextPath p :: rest }
+  | CONTEXT COLON LBRACE attrs=opt_attr_decls RBRACE rest=app_decls_tail
+      { AppDecl.contextRecord attrs :: rest }
+app_decls_tail :: List AppDecl
+  |                                             { [] }
+  | COMMA                                       { [] }
+  | COMMA ds=app_decls                          { ds }
+principal_or_resource :: PR
+  | PRINCIPAL                                   { PR.principal }
+  | RESOURCE                                    { PR.resource }
+
+-- Type := Path | 'Set' '<' Type '>' | '{' [ AttrDecls ] '}'
+type :: SType
+  | p=path                                      { SType.ident p }
+  | SET LANGLE t=type RANGLE                    { SType.set t }
+  | LBRACE attrs=opt_attr_decls RBRACE          { SType.record attrs }
+
+-- AttrDecls := { Annotation } Name [ '?' ] ':' Type [ ',' | ',' AttrDecls ]
+opt_attr_decls :: List (Annotated AttrDecl)
+  |                                             { [] }
+  | ds=attr_decls                               { ds }
+attr_decls :: List (Annotated AttrDecl)
+  | annotations=list(annotation) name=name req=opt_question COLON ty=type rest=attr_decls_tail
+      { Annotated.mk (AttrDecl.mk name req ty) annotations.toList :: rest }
+attr_decls_tail :: List (Annotated AttrDecl)
+  |                                             { [] }
+  | COMMA                                       { [] }
+  | COMMA ds=attr_decls                         { ds }
+-- A present '?' makes the attribute optional, that is, not required.
+opt_question :: Bool
+  |                                             { true }
+  | QUESTION                                    { false }
+
+-- Ident, AnyIdent: identifiers are kept as written. The check that an `Ident` is not a reserved
+-- word is made after parsing.
+ident :: String
+  | value=any_ident                             { value }
+any_ident :: String
+  | NAMESPACE                                   { "namespace" }
+  | EXTERNAL                                    { "external" }
+  | ENTITY                                      { "entity" }
+  | IN                                          { "in" }
+  | TYPE                                        { "type" }
+  | SET                                         { "Set" }
+  | APPLIESTO                                   { "appliesTo" }
+  | PRINCIPAL                                   { "principal" }
+  | ACTION                                      { "action" }
+  | RESOURCE                                    { "resource" }
+  | CONTEXT                                     { "context" }
+  | ATTRIBUTES                                  { "attributes" }
+  | TAGS                                        { "tags" }
+  | LONG                                        { "Long" }
+  | STRING                                      { "String" }
+  | BOOL                                        { "Bool" }
+  | ENUM                                        { "enum" }
+  | value=IDENTIFIER                            { value.val }
+
+-- Name := Ident | STR
+name :: Name
+  | id=ident                                    { Name.ident id }
+  | s=STRINGLIT                                 { Name.str s }
+
+-- QualName := Name | Path '::' STR
+-- Left-factored: every path segment is followed by '::', and the string literal ends the name.
+qual_name :: QualName
+  | s=STRINGLIT                                 { QualName.unqualified (Name.str s) }
+  | first=ident                                 { QualName.unqualified (Name.ident first) }
+  | first=ident COLONCOLON rest=qual_name_tail  { rest [first] }
+qual_name_tail :: (List String → QualName)
+  | s=STRINGLIT                                 { fun path => QualName.qualified path s }
+  | next=ident COLONCOLON rest=qual_name_tail   { fun path => rest (path ++ [next]) }
+
+-- Path := Ident { '::' Ident }
+path :: Path
+  | first=ident rest=path_tail                  { first :: rest }
+path_tail :: List String
+  |                                             { [] }
+  | COLONCOLON next=ident rest=path_tail        { next :: rest }
+
+-- Idents := Ident { ',' Ident }, Names := Name { ',' Name }
+idents :: List String
+  | i=ident                                     { [i] }
+  | i=ident COMMA rest=idents                   { i :: rest }
+names :: List Name
+  | n=name                                      { [n] }
+  | n=name COMMA rest=names                     { n :: rest }
+
+-- QualNames := QualName { ',' QualName } [ ',' ], Eids := STR { ',' STR } [ ',' ]
+-- The trailing comma is allowed only before ']'.
+qual_names :: List QualName
+  | q=qual_name rest=qual_names_tail            { q :: rest }
+qual_names_tail :: List QualName
+  |                                             { [] }
+  | COMMA                                       { [] }
+  | COMMA q=qual_name rest=qual_names_tail      { q :: rest }
+eids :: List String
+  | e=STRINGLIT rest=eids_tail                  { e :: rest }
+eids_tail :: List String
+  |                                             { [] }
+  | COMMA                                       { [] }
+  | COMMA e=STRINGLIT rest=eids_tail            { e :: rest }
+
+-- EntTypes := Path | '[' Comma<Path> ']'
+ent_types :: List Path
+  | et=path                                     { [et] }
+  | LBRACKET ets=path_list RBRACKET             { ets }
+path_list :: List Path
+  |                                             { [] }
+  | p=path rest=path_list_tail                  { p :: rest }
+path_list_tail :: List Path
+  |                                             { [] }
+  | COMMA                                       { [] }
+  | COMMA p=path rest=path_list_tail            { p :: rest }
+
+-- QualNameOrQualNames := QualName | '[' QualNames ']'
+qual_name_or_qual_names :: List QualName
+  | qn=qual_name                                { [qn] }
+  | LBRACKET ns=qual_names RBRACKET             { ns }

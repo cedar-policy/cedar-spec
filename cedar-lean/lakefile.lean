@@ -38,7 +38,11 @@ def generatedParsers : Array (System.FilePath × Array System.FilePath) := #[
   ("Cedar/Frontend/Parsers/entities.lig",
     #["Cedar/Frontend/Parsers/EntitiesLexer.lean",
       "Cedar/Frontend/Parsers/EntitiesParser.lean",
-      "Cedar/Frontend/Parsers/EntitiesVerified.lean"])
+      "Cedar/Frontend/Parsers/EntitiesVerified.lean"]),
+  ("Cedar/Frontend/Parsers/schema.lig",
+    #["Cedar/Frontend/Parsers/SchemaLexer.lean",
+      "Cedar/Frontend/Parsers/SchemaParser.lean",
+      "Cedar/Frontend/Parsers/SchemaVerified.lean"])
 ]
 
 /-- Run `leanparsergenerator` on each grammar in `generatedParsers` whose outputs are

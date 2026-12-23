@@ -11,3 +11,6 @@ lake-packages
 /Cedar/Frontend/Parsers/EntitiesLexer.lean
 /Cedar/Frontend/Parsers/EntitiesParser.lean
 /Cedar/Frontend/Parsers/EntitiesVerified.lean
+/Cedar/Frontend/Parsers/SchemaLexer.lean
+/Cedar/Frontend/Parsers/SchemaParser.lean
+/Cedar/Frontend/Parsers/SchemaVerified.lean
