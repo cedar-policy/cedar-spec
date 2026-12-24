@@ -184,41 +184,41 @@ def testsForErrors :=
 
 /-- `Cedar.Frontend.parsePolicies?` reads `src` as `n` policies. -/
 private def testCountText (src : String) (n : Option Nat) : TestCase IO :=
-  test s!"{n} policies after normalizeSpaces: {src}" ⟨λ _ =>
+  test s!"{n} policies: {src}" ⟨λ _ =>
     checkEq ((Cedar.Frontend.parsePolicies? src).map List.length) n⟩
 
 /-- `Cedar.Frontend.parsePolicies?` reads `src` as one policy, which evaluates to `expected`. -/
 private def testEvalText (src : String) (expected : Bool) : TestCase IO :=
-  test s!"{expected} after normalizeSpaces: {src}" ⟨λ _ =>
+  test s!"{expected}: {src}" ⟨λ _ =>
     match Cedar.Frontend.parsePolicies? src with
     | some [p] => checkEq (evaluate p.toExpr request entities) (.ok (.prim (.bool expected)))
     | _ => return .error "expected one policy"⟩
 
-/-- The characters with the Unicode property `White_Space` separate tokens, as `\s` in Rust's
-lexer, and are kept in string literals and comments. -/
-def testsForUnicodeSpace :=
-  suite "PolicyParser: non-ASCII white space"
+/-- Only ASCII white space separates tokens. A non-ASCII character with the Unicode property
+`White_Space` is an error outside of a string literal and a comment, and is kept inside them. -/
+def testsForWhiteSpace :=
+  suite "PolicyParser: white space"
   [
-    testCountText "\u00a0permit(principal, action, resource);" (some 1),
-    testCountText "permit(principal,\u3000action,\u2028resource)\u0085when {\u2000true\u200a};\u205f" (some 1),
-    testCountText "permit(principal, action, resource);\u1680\u2029\u202fforbid(principal, action, resource);" (some 2),
-    -- U+2028 does not end a comment, in Rust and in Lean
-    testCountText "permit(principal, action, resource); // c\u2028forbid(principal, action, resource);" (some 1),
-    -- U+200B and U+FEFF do not have the property, and are rejected by Rust's lexer
+    testCountText "permit(principal,\taction,\u000bresource)\u000cwhen {\rtrue\n};" (some 1),
+    testCountText "\u00a0permit(principal, action, resource);" none,
+    testCountText "permit(principal,\u3000action, resource);" none,
+    testCountText "permit(principal, action, resource);\u2028" none,
+    testCountText "permit(principal, action, resource)\u0085;" none,
     testCountText "\u200bpermit(principal, action, resource);" none,
     testCountText "\ufeffpermit(principal, action, resource);" none,
+    -- U+2028 does not end a comment
+    testCountText "permit(principal, action, resource); // c\u2028forbid(principal, action, resource);" (some 1),
     -- longer than the default bound of `PolicyParser.parseStr` on the number of steps
-    test "40000 policies after normalizeSpaces" ⟨λ _ =>
+    test "40000 policies" ⟨λ _ =>
       checkEq ((Cedar.Frontend.parsePolicies?
         (String.join (List.replicate 40000 "permit(principal,action,resource);"))).map List.length)
         (some 40000)⟩,
     -- kept inside a string literal, also after an escaped quote
     testEvalText "permit(principal, action, resource) when { \"a\u00a0b\" == \"a b\" };" false,
-    testEvalText "permit(principal, action, resource) when { \"\\\"\u00a0\" like \"\\\"\u00a0\" };" true,
-    testEvalText "permit(principal, action, resource) when {\u00a0\"a b\" == \"a b\"\u00a0};" true
+    testEvalText "permit(principal, action, resource) when { \"\\\"\u00a0\" like \"\\\"\u00a0\" };" true
   ]
 
-def tests := [testsForAst, testsForEval, testsForCount, testsForErrors, testsForUnicodeSpace]
+def tests := [testsForAst, testsForEval, testsForCount, testsForErrors, testsForWhiteSpace]
 
 -- Uncomment for interactive debugging
 -- #eval TestSuite.runAll tests

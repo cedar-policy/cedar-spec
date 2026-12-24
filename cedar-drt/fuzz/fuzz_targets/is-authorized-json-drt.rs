@@ -36,7 +36,8 @@ use cedar_drt::logger::initialize_log;
 use cedar_drt_inner::{
     abac, fuzz_target,
     json_text::{
-        has_entity_array_beside_type_or_id, has_unknown_call, has_unknown_call_in_policies, mutate,
+        has_entity_array_beside_type_or_id, has_non_ascii_space_in_policies, has_unknown_call,
+        has_unknown_call_in_policies, mutate,
         near_miss, want_near_miss, write_arbitrary_json, write_extn_value, write_hierarchy,
     },
 };
@@ -851,12 +852,18 @@ fn uses_serde_seq_form(json: &str) -> bool {
 /// - An object with an `__entity` array and a `type` or `id` key (see
 ///   `has_entity_array_beside_type_or_id`): Rust reads the uid from the array and Lean from `type`
 ///   and `id`, so any disagreement is possible.
+/// - A policy text with a non-ASCII white space character (see `has_non_ascii_space_in_policies`).
+///   Rust skips it between tokens and Lean rejects it. This is ignored only when Lean rejects the
+///   document.
 fn known_difference(json: &str, lean_rejects: bool) -> Option<&'static str> {
     if has_unknown_call(json) || has_unknown_call_in_policies(json) {
         return Some("partial values are not modeled in Lean");
     }
     if lean_rejects && uses_serde_seq_form(json) {
         return Some("Rust reads a struct from a JSON array (serde derive); Lean does not");
+    }
+    if lean_rejects && has_non_ascii_space_in_policies(json) {
+        return Some("Rust skips non-ASCII white space in policy text; Lean does not");
     }
     if has_entity_array_beside_type_or_id(json) {
         return Some(

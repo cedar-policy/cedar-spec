@@ -763,6 +763,25 @@ pub fn has_unknown_call(json: &str) -> bool {
 /// an extension function `unknown`, so such a policy parses and its evaluation is a partial value
 /// or an error; Lean has no such function and rejects the policy text.
 pub fn has_unknown_call_in_policies(json: &str) -> bool {
+    policy_strings(json).iter().any(|t| {
+        t.match_indices("unknown")
+            .any(|(i, w)| t[i + w.len()..].trim_start().starts_with('('))
+    })
+}
+
+/// True if `json` is a JSON document for `serde_json` in which a string under `policies` contains
+/// a character that is white space (Unicode property `White_Space`) and is not ASCII. Rust's
+/// policy lexer skips such a character between tokens (`\s` in `grammar.lalrpop`); the Lean
+/// specification skips only ASCII white space and rejects the text.
+pub fn has_non_ascii_space_in_policies(json: &str) -> bool {
+    policy_strings(json)
+        .iter()
+        .any(|t| t.chars().any(|c| c.is_whitespace() && !c.is_ascii()))
+}
+
+/// Returns the strings under the key `policies` of the JSON document `json`, or no string if
+/// `json` is not a JSON document for `serde_json`.
+fn policy_strings(json: &str) -> Vec<String> {
     fn strings(v: &serde_json::Value, out: &mut Vec<String>) {
         match v {
             serde_json::Value::String(s) => out.push(s.clone()),
@@ -772,16 +791,13 @@ pub fn has_unknown_call_in_policies(json: &str) -> bool {
         }
     }
     let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else {
-        return false;
+        return vec![];
     };
     let mut texts = vec![];
     if let Some(p) = v.get("policies") {
         strings(p, &mut texts);
     }
-    texts.iter().any(|t| {
-        t.match_indices("unknown")
-            .any(|(i, w)| t[i + w.len()..].trim_start().starts_with('('))
-    })
+    texts
 }
 
 /// True if `json` is a JSON document for `serde_json` in which some object has an `__entity` key

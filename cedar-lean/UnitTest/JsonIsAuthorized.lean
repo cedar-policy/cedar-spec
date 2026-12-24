@@ -85,11 +85,11 @@ def testsForDecisions :=
     testCall "a null schema is the same as no schema" (call "{}" (extra := ",\"schema\":null"))
       "deny [] []",
     testCall "an empty array of policies" (call "{\"staticPolicies\":[]}") "deny [] []",
-    testCall "a no-break space separates tokens, as in Rust"
-      (call (withText "permit(principal,\u00a0action, resource);\u3000")) "allow [policy0] []",
-    testCall "a no-break space in a policy of the object form"
+    testCall "a no-break space between tokens is an error"
+      (call (withText "permit(principal,\u00a0action, resource);")) "failure",
+    testCall "a no-break space in a policy of the object form is an error"
       (call ("{\"staticPolicies\":{\"p\":" ++ str "\u00a0permit(principal, action, resource);" ++ "}}"))
-      "allow [p] []"
+      "failure"
   ]
 
 def testsForErrors :=
