@@ -1889,7 +1889,16 @@ private def entryCases : List (TestCase IO) := [
     (act "Action" "a") [("x", req .int)],
   testContext "the context is a common type of another namespace"
     "namespace Bar { type flag = { value: Bool }; } entity E; namespace Baz { action a appliesTo { context: Bar::flag, principal: [E], resource: [E] }; }"
-    (act "Baz::Action" "a") [("value", req (.bool .anyBool))]
+    (act "Baz::Action" "a") [("value", req (.bool .anyBool))],
+  -- The shadowing that the check of RFC 70 does not cover (see `Cedar/Thm/Frontend/SchemaShadowing.lean`)
+  testAttrs "a type N::Long replaces the builtin alias Long inside N"
+    "namespace N { entity Long; entity E { a: Long }; }" "N::E" [("a", req (entT "N::Long"))],
+  testAttrs "a type N::Long does not replace the builtin alias Long in the empty namespace"
+    "entity E { a: Long }; namespace N { entity Long; }" "E" [("a", req .int)],
+  testAttrs "the entity type Action of N replaces the one of the empty namespace inside N"
+    "action a; namespace N { action b; entity E { x: Action }; }" "N::E" [("x", req (entT "N::Action"))],
+  testAttrs "Action is the one of the empty namespace in a namespace without actions"
+    "action a; namespace N { entity E { x: Action }; }" "N::E" [("x", req (entT "Action"))]
 ]
 
 def testsForEntries : TestSuite IO := suite "Cedar.Api.Schema.fromCedarStr?: entries" entryCases
