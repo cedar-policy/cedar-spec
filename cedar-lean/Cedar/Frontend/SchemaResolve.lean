@@ -167,16 +167,20 @@ def checkActionEntityType (frag : SchemaFragment.Fragment) : Result Unit :=
   else .ok ()
 
 /-- Checks that a declaration does not shadow a declaration of the empty namespace (RFC 70).
-`names` are the names of the entity types and the common types, and `actions` the actions. -/
-def checkShadowing (names : List Name) (actions : List EntityUID) : Result Unit := do
+`names` are the names of the entity types and the common types, and `actions` the actions. Reports
+the first unqualified name of `names` that has the same identifier as a qualified name of `names`
+without a segment `__cedar`, and otherwise the first unqualified action that has the same identifier
+as a qualified action. -/
+def checkShadowing (names : List Name) (actions : List EntityUID) : Result Unit :=
   let qualified := names.filter fun n => !Name.isUnqualified n && !Name.isReserved n
-  for u in names.filter Name.isUnqualified do
-    if qualified.any (·.id == u.id) then
-      fail s!"the type `{u}` shadows a type of a namespace with the same name"
   let qualifiedActs := actions.filter fun a => !Name.isUnqualified a.ty
-  for u in actions.filter fun a => Name.isUnqualified a.ty do
-    if qualifiedActs.any (·.eid == u.eid) then
-      fail s!"the action `{u}` shadows an action of a namespace with the same name"
+  match (names.filter Name.isUnqualified).find? fun u => qualified.any (·.id == u.id) with
+  | some u => fail s!"the type `{u}` shadows a type of a namespace with the same name"
+  | none =>
+    match (actions.filter fun a => Name.isUnqualified a.ty).find?
+        fun u => qualifiedActs.any (·.eid == u.eid) with
+    | some u => fail s!"the action `{u}` shadows an action of a namespace with the same name"
+    | none => .ok ()
 
 /-- The aliases in the empty namespace of the builtin types that no declaration of the empty
 namespace replaces. -/
@@ -201,14 +205,18 @@ def candidates (ns : Option Name) (raw : Name) : List Name :=
   | some _ => if raw.path.isEmpty then [qualify ns raw.id, raw] else [raw]
   | none => [raw]
 
+/-- Tells whether `p` is a definition of the kind `kind`: a common type for `.common`, an entity type
+for `.entity`, and either for `.commonOrEntity`. -/
+def Defs.defines (d : Defs) (kind : RefKind) (p : Name) : Bool :=
+  match kind with
+  | .common => d.commons.contains p
+  | .entity => d.entities.contains p
+  | .commonOrEntity => d.commons.contains p || d.entities.contains p
+
 /-- Resolves the reference `raw` of kind `kind` in the namespace `ns` to a definition, or returns
 `none` if there is no such definition. -/
 def resolveName (d : Defs) (ns : Option Name) (kind : RefKind) (raw : Name) : Option Name :=
-  (candidates ns raw).find? fun p =>
-    match kind with
-    | .common => d.commons.contains p
-    | .entity => d.entities.contains p
-    | .commonOrEntity => d.commons.contains p || d.entities.contains p
+  (candidates ns raw).find? (d.defines kind)
 
 /-- Resolves the reference `a` of an `in` clause in the namespace `ns` to an action, or returns
 `none` if the fragment does not declare it. -/
@@ -364,19 +372,47 @@ def convAction (d : Defs) (done : List (Name × CedarType)) (a : ActionDef) :
       .ok (.defined ⟨Set.make principals, Set.make resources, Set.empty, context⟩, parents)
     | _ => fail s!"the context of the action `{a.uid}` is not a record"
 
+/-- The common types that `frag` declares, with their fully qualified names. -/
+def userCommonDefs (frag : SchemaFragment.Fragment) : List CommonDef :=
+  frag.flatMap fun (ns, nd) => commonDefs ns nd
+
+/-- The entity types that `frag` declares, with their fully qualified names. -/
+def userEntityDefs (frag : SchemaFragment.Fragment) : List EntityDef :=
+  frag.flatMap fun (ns, nd) => entityDefs ns nd
+
+/-- The actions that `frag` declares, with their fully qualified entity types. -/
+def userActionDefs (frag : SchemaFragment.Fragment) : List ActionDef :=
+  frag.flatMap fun (ns, nd) => actionDefs ns nd
+
+/-- The fully qualified names of the common types and the entity types that `frag` declares. These
+are the names that the check of RFC 70 compares. -/
+def declaredTypeNames (frag : SchemaFragment.Fragment) : List Name :=
+  ((userCommonDefs frag).map (·.name)) ++ ((userEntityDefs frag).map (·.name))
+
+/-- The fully qualified actions that `frag` declares. -/
+def declaredActions (frag : SchemaFragment.Fragment) : List EntityUID :=
+  (userActionDefs frag).map (·.uid)
+
+/-- The common types that `frag` defines: the ones that it declares, the common types of `__cedar`
+and the aliases of the builtin types. -/
+def allCommonDefs (frag : SchemaFragment.Fragment) : List CommonDef :=
+  userCommonDefs frag ++ builtinCommons ++
+    aliases ((userEntityDefs frag).map (·.name)) ((userCommonDefs frag).map (·.name))
+
+/-- The definitions of `frag`, as described in the documentation of this file. -/
+def fragmentDefs (frag : SchemaFragment.Fragment) : Defs :=
+  ⟨((userEntityDefs frag).map (·.name)) ++ ((declaredActions frag).map (·.ty)).eraseDups,
+    (allCommonDefs frag).map (·.name), declaredActions frag⟩
+
 /-- Resolves a fragment to a partial schema, as described in the documentation of this file. -/
 def resolve (frag : SchemaFragment.Fragment) : Result PartialSchema := do
   checkActionEntityType frag
-  let userCommons := frag.flatMap fun (ns, nd) => commonDefs ns nd
-  let userEntities := frag.flatMap fun (ns, nd) => entityDefs ns nd
-  let acts := frag.flatMap fun (ns, nd) => actionDefs ns nd
-  checkShadowing ((userCommons.map (·.name)) ++ (userEntities.map (·.name))) (acts.map (·.uid))
-  let aliasDefs := aliases (userEntities.map (·.name)) (userCommons.map (·.name))
-  let commons := userCommons ++ builtinCommons ++ aliasDefs
+  let userEntities := userEntityDefs frag
+  let acts := userActionDefs frag
+  checkShadowing (declaredTypeNames frag) (declaredActions frag)
+  let commons := allCommonDefs frag
   let declared := userEntities.map (·.name)
-  let actionTypes := (acts.map (·.uid.ty)).eraseDups
-  let d : Defs :=
-    ⟨(userEntities.map (·.name)) ++ actionTypes, commons.map (·.name), acts.map (·.uid)⟩
+  let d := fragmentDefs frag
   if let some n := firstDuplicate? (userEntities.map (·.name)) then
     fail s!"the entity type `{n}` is declared twice"
   if let some n := firstDuplicate? (commons.map (·.name)) then
