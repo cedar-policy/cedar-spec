@@ -23,7 +23,7 @@ require "leanprover" / "doc-gen4" @ git "v4.36.0"
 require "leanprover-community" / "batteries" @ git "v4.36.0"
 
 require LeanParserGenerator from git
-  "https://github.com/cedar-policy/lean-parser-generator" @ "v0.1.0"
+  "https://github.com/cedar-policy/lean-parser-generator" @ "v0.2.0"
 
 package Cedar
 

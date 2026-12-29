@@ -237,7 +237,9 @@ public structure Annotation where
 public structure VariableDef where
   -- cst::VariableDef::variable
   var : Ident
-  -- cst::VariableDef::unused_type_name is not represented, only used for error reporting
+  -- cst::VariableDef::unused_type_name: the type in `principal : T`. Type annotations
+  -- are not supported; a policy with this field set is rejected by the translator
+  unusedType : Option Name
   -- cst::VariableDef::entity_type
   entityType : Option AddExpr
   -- cst::VariableDef::ineq

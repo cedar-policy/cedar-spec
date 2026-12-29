@@ -2395,7 +2395,7 @@ theorem isSingleUID_toEntityUID {e : Cst.Expr} :
 theorem prScopeValid_toPRScope {v : Cst.VariableDef} :
     v.prScopeValid? = true → (v.toPRScope?).isSome := by
   intro h
-  obtain ⟨var, ety, ineq⟩ := v
+  obtain ⟨var, _, ety, ineq⟩ := v
   simp only [Cst.VariableDef.prScopeValid?] at h
   simp only [Cst.VariableDef.toPRScope?]
   cases ineq with
@@ -2447,7 +2447,7 @@ theorem prScopeValid_toPRScope {v : Cst.VariableDef} :
 theorem actionScopeValid_toActionScope {v : Cst.VariableDef} :
     v.var = .idAction → v.actionScopeValid? = true → (v.toActionScope?).isSome := by
   intro hvar h
-  obtain ⟨var, ety, ineq⟩ := v
+  obtain ⟨var, _, ety, ineq⟩ := v
   subst hvar
   simp only [Cst.VariableDef.actionScopeValid?, Bool.and_eq_true] at h
   obtain ⟨hety, hineq⟩ := h
@@ -2517,7 +2517,7 @@ theorem scopeValid_extractScope {vars : List Cst.VariableDef} :
   | [] | [_] | [_, _] | _ :: _ :: _ :: _ :: _ => simp [Cst.scopeValid?] at h
   | [a, b, c] =>
     simp only [Cst.scopeValid?, Bool.and_eq_true] at h
-    obtain ⟨⟨⟨⟨⟨hA, hAv⟩, hB⟩, hBv⟩, hC⟩, hCv⟩ := h
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨hua, hub⟩, huc⟩, hA⟩, hAv⟩, hB⟩, hBv⟩, hC⟩, hCv⟩ := h
     have hAvar : a.var = .idAction ∨ True := Or.inr trivial
     simp only [Cst.extractScope?]
     -- principal
@@ -2552,6 +2552,18 @@ theorem scopeValid_extractScope {vars : List Cst.VariableDef} :
         cases hrs : c.toResourceScope? with
         | none => simp [hrs] at hRS
         | some rs => simp
+
+/-- If the scope is valid, then no scope variable has a type annotation
+    (`principal : T`). -/
+theorem scopeValid_noUnusedType {vars : List Cst.VariableDef} :
+    Cst.scopeValid? vars = true → vars.all (·.unusedType.isNone) = true := by
+  intro h
+  match vars with
+  | [] | [_] | [_, _] | _ :: _ :: _ :: _ :: _ => simp [Cst.scopeValid?] at h
+  | [a, b, c] =>
+    simp only [Cst.scopeValid?, Bool.and_eq_true] at h
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨hua, hub⟩, huc⟩, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩ := h
+    simp [hua, hub, huc]
 
 /- Forward translation helpers (used by the policy-translation soundness proof) -/
 
@@ -2613,7 +2625,7 @@ theorem toPRScope_leaf_isSome {vd : Cst.VariableDef} {scope : Scope} {v : Var}
     ∃ leaf, vd.toExpr.toAExpr? = some leaf := by
   have hv2 : (vd.var.varToAddExpr).toAExpr? = some (Expr.var v) := by
     simp [Cst.AddExpr.toAExpr?, hv, Cst.ExprOrSpecial.toExpr?]
-  obtain ⟨var, et, ineq⟩ := vd
+  obtain ⟨var, _, et, ineq⟩ := vd
   simp only [Cst.VariableDef.toExpr, Cst.VariableDef.toAndExpr]
   match ineq, et, hscope with
   | none, none, hscope =>
@@ -2658,7 +2670,7 @@ theorem toPRScope_leaf_isSome {vd : Cst.VariableDef} {scope : Scope} {v : Var}
 theorem action_leaf_isSome {va : Cst.VariableDef} {as : ActionScope}
     (has : va.toActionScope? = some as) :
     ∃ leaf, va.toExpr.toAExpr? = some leaf := by
-  obtain ⟨var, et, ineq⟩ := va
+  obtain ⟨var, _, et, ineq⟩ := va
   simp only [Cst.VariableDef.toExpr, Cst.VariableDef.toAndExpr]
   cases var
   case idAction =>

@@ -106,6 +106,7 @@ def testsForEval :=
     testEval "permit(principal, action, resource) when { (1 + 2) * 3 == 9 };" true,
     testEval "permit(principal, action, resource) when { 10 - 2 - 3 == 5 };" true,
     testEval "permit(principal, action, resource) when { -3 < 0 && !(1 > 2) };" true,
+    testEval "permit(principal, action, resource) when { 9223372036854775807 > 0 };" true,
     testEval "permit(principal, action, resource) when { !!true };" true,
     testEval "permit(principal, action, resource) when { 1 != 1 || 2 >= 2 };" true,
     testEval "permit(principal, action, resource) when { if 1 <= 0 then false else true };" true,
@@ -146,6 +147,14 @@ def testsForErrors :=
     testSyntaxError "permit(principal, action, resource) when { 1 + };",
     testSyntaxError "permit(principal, action, resource) when { \"unterminated };",
     testSyntaxError "permit(principal, action, resource) when { 1 # 2 };",
+    -- integer literal too large for a `u64`; Rust also fails when parsing
+    testSyntaxError "permit(principal, action, resource) when { 18446744073709551616 > 0 };",
+    -- integer literal that fits in a `u64` but not in an `Int64`
+    testTranslationError "permit(principal, action, resource) when { 18446744073709551615 > 0 };",
+    -- type annotations are not supported (Rust `TypeConstraints`)
+    testTranslationError "permit(principal : User, action, resource);",
+    testTranslationError "permit(principal, action : Action, resource);",
+    testTranslationError "permit(principal, action, resource : Photo);",
     -- `=` instead of `==` (Rust `InvalidSingleEq`)
     testTranslationError "permit(principal, action, resource) when { 1 = 1 };",
     -- more than four `!` (Rust `UnaryOpLimit`)

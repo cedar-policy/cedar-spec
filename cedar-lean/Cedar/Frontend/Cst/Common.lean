@@ -325,6 +325,7 @@ public def VariableDef.actionScopeValid? (v : VariableDef) : Bool :=
 public def scopeValid? (vars : List VariableDef) : Bool :=
   match vars with
   | [a, b, c] =>
+    a.unusedType.isNone && b.unusedType.isNone && c.unusedType.isNone &&
     (match a.var with | .idPrincipal => true | _ => false) && a.prScopeValid? &&
     (match b.var with | .idAction => true | _ => false) && b.actionScopeValid? &&
     (match c.var with | .idResource => true | _ => false) && c.prScopeValid?

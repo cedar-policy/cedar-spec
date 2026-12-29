@@ -33,6 +33,13 @@ def keywordOrIdentifier (value : String) : Tok :=
     else
       .IDENTIFIER ⟨value, h⟩
 
+/-- Returns the token of a decimal literal: `NUMBER` if the value fits in a `UInt64`,
+    and `NUMBER_TOO_LARGE` otherwise. In Rust, these literals are rejected by the
+    parser when `u64::from_str` fails. -/
+def numberToken (value : String) : Tok :=
+  let n := value.toNat!
+  if h : n < UInt64.size then .NUMBER (UInt64.ofNatLT n h) else .NUMBER_TOO_LARGE
+
 /-- Remove only the surrounding quotes. Escape sequences remain raw CST text. -/
 def stripStringQuotes (value : String) : String :=
   ((value.drop 1).dropEnd 1).toString
@@ -44,7 +51,9 @@ def stripStringQuotes (value : String) : String :=
 %token PRINCIPAL_SLOT RESOURCE_SLOT
 %token <String> OTHER_SLOT
 %token <{ s : String // s ∉ keywords }> IDENTIFIER
-%token <Nat> NUMBER
+%token <UInt64> NUMBER
+-- This token is used to represent a literal larger than 2^64 to mirror Rust's parse failure
+%token NUMBER_TOO_LARGE
 %token <String> STRINGLIT
 %token AT DOT COMMA SEMICOLON COLON COLONCOLON
 %token LPAREN RPAREN LBRACE RBRACE LBRACKET RBRACKET
@@ -63,7 +72,7 @@ def stripStringQuotes (value : String) : String :=
   | "?resource"                                     => { Tok.RESOURCE_SLOT }
   | "?" identStart identCont* as value              => { Tok.OTHER_SLOT value }
   | identStart identCont* as value                  => { keywordOrIdentifier value }
-  | digit+ as value                                 => { Tok.NUMBER value.toNat! }
+  | digit+ as value                                 => { numberToken value }
   | "\"" (("\\" [^ '\n']) | [^ '"' '\\'])* "\"" as value => { Tok.STRINGLIT (stripStringQuotes value) }
   | "=="                                            => { Tok.EQ }
   | "!="                                            => { Tok.NEQ }
@@ -123,10 +132,10 @@ variable_def_comma_tail :: List VariableDef
   | COMMA v=variable_def rest=variable_def_comma_tail { v :: rest }
 
 -- VariableDef := AnyIdent (':' Name)? ('is' Add)? (RelOp Expr)?
--- CST VariableDef has no unused-type field; the ':' Name clause has no CST home.
+-- The type in `':' Name` is stored in `unusedType`; it is rejected by the translator.
 variable_def :: VariableDef
   | varName=any_ident unused=opt_unused_type entity=opt_entity_type ineq=opt_ineq
-      { VariableDef.mk varName entity ineq }
+      { VariableDef.mk varName unused entity ineq }
 opt_unused_type :: Option Name
   |                                             { none }
   | COLON name=name                             { some name }
@@ -307,7 +316,7 @@ ref_init :: RefInit
 literal :: Literal
   | TRUE                                        { .liTrue }
   | FALSE                                       { .liFalse }
-  | number=NUMBER                               { .liNum number.toUInt64 }
+  | number=NUMBER                               { .liNum number }
   | value=str_lit                               { .liStr (match value with | .string s => s) }
 str_lit :: Str
   | value=STRINGLIT                             { .string value }

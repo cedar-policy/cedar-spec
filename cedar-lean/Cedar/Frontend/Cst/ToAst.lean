@@ -723,7 +723,8 @@ public def PolicyImpl.toPolicy? (p : PolicyImpl) : Option Spec.Policy := do
   let effect ← Ident.toEffect? p.effect
   let (ps, as, rs) ← extractScope? p.vars
   let conds ← toConditions? p.conds
-  if annotationsValid? p.annotations then
+  -- Type annotations like `principal : T` are rejected, as in Rust (`TypeConstraints`).
+  if annotationsValid? p.annotations && p.vars.all (·.unusedType.isNone) then
     some {id := p.id, effect := effect, principalScope := ps, actionScope := as, resourceScope := rs, condition := conds}
   else none
 

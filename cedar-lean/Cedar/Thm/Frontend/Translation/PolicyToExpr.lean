@@ -322,7 +322,7 @@ theorem toPRScope_leaf {vd : Cst.VariableDef} {scope : Scope} {leaf : Expr} {v :
     simp [Cst.AndExpr.toOrExpr, Cst.OrExpr.toExpr, Cst.Expr.toAExpr?, Cst.Expr.toExprOrSpecial?,
       Cst.ExprImpl.toExprOrSpecial?, Cst.ExprData.toExprOrSpecial?, Cst.OrExpr.toExprOrSpecial?,
       Cst.AndExpr.toExprOrSpecial?, Cst.Relation.toAExpr?]
-  obtain ⟨var, et, ineq⟩ := vd
+  obtain ⟨var, _, et, ineq⟩ := vd
   have hv2 : (var.varToAddExpr).toAExpr? = some (Expr.var v) := by
     simp [Cst.AddExpr.toAExpr?, hv, Cst.ExprOrSpecial.toExpr?]
   simp only [Cst.VariableDef.toExpr, Cst.VariableDef.toAndExpr] at hleaf
@@ -525,7 +525,7 @@ theorem action_leaf_eq {va : Cst.VariableDef} {as : ActionScope} {leaf : Expr}
     simp [Cst.AndExpr.toOrExpr, Cst.OrExpr.toExpr, Cst.Expr.toAExpr?, Cst.Expr.toExprOrSpecial?,
       Cst.ExprImpl.toExprOrSpecial?, Cst.ExprData.toExprOrSpecial?, Cst.OrExpr.toExprOrSpecial?,
       Cst.AndExpr.toExprOrSpecial?, Cst.Relation.toAExpr?]
-  obtain ⟨var, et, ineq⟩ := va
+  obtain ⟨var, _, et, ineq⟩ := va
   simp only [Cst.VariableDef.toExpr, Cst.VariableDef.toAndExpr] at hleaf
   cases var
   case idAction =>
