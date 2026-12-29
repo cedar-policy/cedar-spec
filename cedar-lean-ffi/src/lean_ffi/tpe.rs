@@ -490,32 +490,32 @@ mod test {
 
         let account = PartialEntity::new(
             EntityUid::from_str(r#"Account::"checking""#).unwrap(),
-            Some(BTreeMap::from([
+            BTreeMap::from([
                 ("balance".into(), RestrictedExpression::new_long(10000)),
                 (
                     "owner".into(),
                     RestrictedExpression::new_string("alice".into()),
                 ),
-            ])),
+            ]),
             Some(HashSet::new()),
-            Some(BTreeMap::new()),
+            BTreeMap::new(),
             &schema,
         )
         .unwrap();
         let user = PartialEntity::new(
             EntityUid::from_str(r#"User::"alice""#).unwrap(),
-            Some(BTreeMap::from([
+            BTreeMap::from([
                 (
                     "name".into(),
                     RestrictedExpression::new_string("Alice".into()),
                 ),
                 ("age".into(), RestrictedExpression::new_long(30)),
-            ])),
+            ]),
             Some(HashSet::from([EntityUid::from_str(
                 r#"Account::"checking""#,
             )
             .unwrap()])),
-            Some(BTreeMap::new()),
+            BTreeMap::new(),
             &schema,
         )
         .unwrap();
@@ -572,15 +572,15 @@ mod test {
 
         let user = PartialEntity::new(
             EntityUid::from_str(r#"User::"alice""#).unwrap(),
-            Some(BTreeMap::from([
+            BTreeMap::from([
                 (
                     "name".into(),
                     RestrictedExpression::new_string("Alice".into()),
                 ),
                 ("age".into(), RestrictedExpression::new_long(30)),
-            ])),
+            ]),
             Some(HashSet::new()),
-            Some(BTreeMap::new()),
+            BTreeMap::new(),
             &schema,
         )
         .unwrap();
@@ -625,32 +625,32 @@ mod test {
 
         let account = PartialEntity::new(
             EntityUid::from_str(r#"Account::"checking""#).unwrap(),
-            Some(BTreeMap::from([
+            BTreeMap::from([
                 ("balance".into(), RestrictedExpression::new_long(10000)),
                 (
                     "owner".into(),
                     RestrictedExpression::new_string("alice".into()),
                 ),
-            ])),
+            ]),
             Some(HashSet::new()),
-            Some(BTreeMap::new()),
+            BTreeMap::new(),
             &schema,
         )
         .unwrap();
         let user = PartialEntity::new(
             EntityUid::from_str(r#"User::"alice""#).unwrap(),
-            Some(BTreeMap::from([
+            BTreeMap::from([
                 (
                     "name".into(),
                     RestrictedExpression::new_string("Alice".into()),
                 ),
                 ("age".into(), RestrictedExpression::new_long(30)),
-            ])),
+            ]),
             Some(HashSet::from([EntityUid::from_str(
                 r#"Account::"checking""#,
             )
             .unwrap()])),
-            Some(BTreeMap::new()),
+            BTreeMap::new(),
             &schema,
         )
         .unwrap();
@@ -703,27 +703,27 @@ mod test {
 
         let user = PartialEntity::new(
             EntityUid::from_str(r#"User::"alice""#).unwrap(),
-            Some(BTreeMap::from([
+            BTreeMap::from([
                 (
                     "name".into(),
                     RestrictedExpression::new_string("Alice".into()),
                 ),
                 ("age".into(), RestrictedExpression::new_long(30)),
-            ])),
+            ]),
             Some(HashSet::from([EntityUid::from_str(
                 r#"Account::"checking""#,
             )
             .unwrap()])),
-            Some(BTreeMap::new()),
+            BTreeMap::new(),
             &schema,
         )
         .unwrap();
         // Resource entity with unknown attrs — can't evaluate resource.balance
         let account = PartialEntity::new(
             EntityUid::from_str(r#"Account::"checking""#).unwrap(),
-            None, // unknown attrs
+            BTreeMap::new(), // unknown attrs
             Some(HashSet::new()),
-            Some(BTreeMap::new()),
+            BTreeMap::new(),
             &schema,
         )
         .unwrap();
@@ -797,32 +797,32 @@ mod test {
 
         let account = PartialEntity::new(
             EntityUid::from_str(r#"Account::"checking""#).unwrap(),
-            Some(BTreeMap::from([
+            BTreeMap::from([
                 ("balance".into(), RestrictedExpression::new_long(10000)),
                 (
                     "owner".into(),
                     RestrictedExpression::new_string("alice".into()),
                 ),
-            ])),
+            ]),
             Some(HashSet::new()),
-            Some(BTreeMap::new()),
+            BTreeMap::new(),
             &schema,
         )
         .unwrap();
         let user = PartialEntity::new(
             EntityUid::from_str(r#"User::"alice""#).unwrap(),
-            Some(BTreeMap::from([
+            BTreeMap::from([
                 (
                     "name".into(),
                     RestrictedExpression::new_string("Alice".into()),
                 ),
                 ("age".into(), RestrictedExpression::new_long(30)),
-            ])),
+            ]),
             Some(HashSet::from([EntityUid::from_str(
                 r#"Account::"checking""#,
             )
             .unwrap()])),
-            Some(BTreeMap::new()),
+            BTreeMap::new(),
             &schema,
         )
         .unwrap();
@@ -1065,17 +1065,17 @@ mod test {
 
         let entity_a = PartialEntity::new(
             EntityUid::from_str(r#"A::"Y" "#.trim()).unwrap(),
+            BTreeMap::new(),
             None,
-            None,
-            None,
+            BTreeMap::new(),
             &schema,
         )
         .unwrap();
         let action_entity = PartialEntity::new(
             EntityUid::from_str(r#"Action::"action""#).unwrap(),
-            Some(BTreeMap::new()),
+            BTreeMap::new(),
             Some(HashSet::new()),
-            Some(BTreeMap::new()),
+            BTreeMap::new(),
             &schema,
         )
         .unwrap();

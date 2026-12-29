@@ -420,10 +420,40 @@ pub mod tpe {
         }
     }
 
+    /// The values of `rec`, if it is fully known.
+    ///
+    /// The Lean model only represents records that are either fully known or fully unknown, so any
+    /// partially known record is sent as unknown.
+    fn known_values(
+        rec: &cedar_policy_core::tpe::value::PartialRecord,
+    ) -> Option<BTreeMap<SmolStr, cedar_policy_core::ast::Value>> {
+        use cedar_policy_core::tpe::value::AttrState;
+        if !rec.is_closed() {
+            return None;
+        }
+        let mut values = BTreeMap::new();
+        for (k, state) in rec.attrs() {
+            match state {
+                AttrState::Value(v) => {
+                    values.insert(k.clone(), v.clone());
+                }
+                AttrState::PartialRecord(r) => {
+                    values.insert(
+                        k.clone(),
+                        cedar_policy_core::ast::Value::record(known_values(r)?, None),
+                    );
+                }
+                AttrState::Absent => {}
+                AttrState::Present | AttrState::Unknown => return None,
+            }
+        }
+        Some(values)
+    }
+
     impl proto::PartialRequest {
         fn from_inner(req: &cedar_policy_core::tpe::request::PartialRequest) -> Self {
             use cedar_policy_core::ast::Expr;
-            let (context, has_context) = match req.context_attrs() {
+            let (context, has_context) = match known_values(req.context()) {
                 Some(ctx) => (
                     ctx.iter()
                         .map(|(k, v)| {
@@ -461,7 +491,7 @@ pub mod tpe {
     impl proto::PartialEntity {
         fn from_inner(entity: &cedar_policy_core::tpe::entities::PartialEntity) -> Self {
             use cedar_policy_core::ast::Expr;
-            let (attrs, has_attrs) = match entity.attrs() {
+            let (attrs, has_attrs) = match known_values(entity.attrs()) {
                 Some(a) => (
                     a.iter()
                         .map(|(k, v)| {
@@ -484,7 +514,7 @@ pub mod tpe {
                 ),
                 None => (Default::default(), false),
             };
-            let (tags, has_tags) = match entity.tags() {
+            let (tags, has_tags) = match known_values(entity.tags()) {
                 Some(t) => (
                     t.iter()
                         .map(|(k, v)| {
