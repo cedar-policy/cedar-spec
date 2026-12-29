@@ -705,6 +705,8 @@ theorem Cst.Unary.collect_complete {e : Cst.Unary} {req : Request} {es : Entitie
       · rename_i hz; simp at hz; exact absurd hz hn0
       · simp_all
       · rename_i heq; cases heq; simp [hlit, hcmp]
+      · simp_all
+      · simp_all
     · exact absurd hmin (by simp)
   have hitem : noCstError (e.item.collectErrors req es).1 := by simpa [hmin] using hitem'
   obtain ⟨eos_i, ae_i, heos_i, hae_i⟩ := Cst.Member.collect_complete hitem
@@ -759,6 +761,12 @@ theorem Cst.Unary.collect_complete {e : Cst.Unary} {req : Request} {es : Entitie
       | some .liTrue | some .liFalse | some (.liStr _) | none =>
         refine ⟨.expr (dashN ae_i n.toNat), dashN ae_i n.toNat, ?_, by simp [ExprOrSpecial.toExpr?]⟩
         simp [Cst.Unary.toExprOrSpecial?, hop, hlit, heos_i, hae_i]
+  | some .nOverBang =>
+    exact absurd ((noCstError_ofResult _).mp hev (.cstError .translationError)
+      (by simp [Cst.Unary.evaluate, hop])) (by simp [Error.isCstError])
+  | some .nOverDash =>
+    exact absurd ((noCstError_ofResult _).mp hev (.cstError .translationError)
+      (by simp [Cst.Unary.evaluate, hop])) (by simp [Error.isCstError])
 termination_by sizeOf e
 decreasing_by all_goals (cases e; simp_wf; omega)
 
@@ -857,6 +865,12 @@ theorem Cst.Relation.collect_complete {e : Cst.Relation} {req : Request} {es : E
               (collectRels_no_cst _ req es hrels (op, y) List.mem_cons_self)
           simp [Cst.AddExpr.toAExpr?, hyeos, hyae]
         obtain ⟨yexpr, hyexpr⟩ := Option.isSome_iff_exists.mp hyA
+        by_cases hop : op = .rInvalidSingleEq
+        · subst hop
+          exfalso
+          exact absurd ((noCstError_ofResult _).mp hev (.cstError .translationError)
+            (by simp [Cst.Relation.evaluate]))
+            (by simp [Error.isCstError])
         refine ⟨.expr (constructExprRel op ae_i yexpr), constructExprRel op ae_i yexpr, ?_,
                 by simp [ExprOrSpecial.toExpr?]⟩
         simp [Cst.Relation.toExprOrSpecial?, heos_i, hae_i, hyexpr]
@@ -1098,11 +1112,12 @@ theorem policyImpl_collect_complete (p : Cst.PolicyImpl) (req : Request) (es : E
     cases hef : Ident.toEffect? p.effect with
     | some ef => exact ⟨ef, rfl⟩
     | none => simp [hef, noCstError_singleton, Error.isCstError] at heff
+  have hvalid : Cst.scopeValid? p.vars = true := by
+    cases hsv : Cst.scopeValid? p.vars with
+    | true => rfl
+    | false => simp [hsv, noCstError_singleton, Error.isCstError] at hscope
+  have hnoType := Cedar.Thm.scopeValid_noUnusedType hvalid
   have hscopeS : ∃ sc, extractScope? p.vars = some sc := by
-    have hvalid : Cst.scopeValid? p.vars = true := by
-      cases hsv : Cst.scopeValid? p.vars with
-      | true => rfl
-      | false => simp [hsv, noCstError_singleton, Error.isCstError] at hscope
     have := Cedar.Thm.scopeValid_extractScope hvalid
     cases hsc : extractScope? p.vars with
     | some sc => exact ⟨sc, rfl⟩
@@ -1110,7 +1125,7 @@ theorem policyImpl_collect_complete (p : Cst.PolicyImpl) (req : Request) (es : E
   obtain ⟨cs, hcs⟩ := collectConds_complete p.conds req es hconds
   obtain ⟨ef, hef⟩ := heffS
   obtain ⟨⟨psc, asc, rsc⟩, hsc⟩ := hscopeS
-  simp [Cst.PolicyImpl.toPolicy?, hef, hsc, hcs, hannV]
+  simp [Cst.PolicyImpl.toPolicy?, hef, hsc, hcs, hannV, hnoType]
 
 theorem policy_collect_complete (p : Cst.Policy) (req : Request) (es : Entities) :
     noCstError (Cst.Policy.collectErrors p req es) → p.toPolicy?.isSome := by

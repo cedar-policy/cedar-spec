@@ -15,6 +15,7 @@ To build code and proofs from the command line:
 ```shell
 cd cedar-lean
 lake update
+lake build parsers
 lake build Cedar
 ```
 
@@ -88,4 +89,3 @@ Sound and complete symbolic compilation ([`Cedar/Thm/SymbolicCompilation.lean`](
 Sound and complete verification ([`Cedar/Thm/Verification.lean`](Cedar/Thm/Verification.lean))
 
 * Verification checks (such as equivalence, implication, etc.) based on the symbolic compiler are sound (no false negatives) and complete (no false positives).
-

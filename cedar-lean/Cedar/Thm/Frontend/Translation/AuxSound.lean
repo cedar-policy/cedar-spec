@@ -368,13 +368,13 @@ theorem dashN_evaluate_general
 /-- `Cst.constructExprRel op e₁ e₂` and the applied relational op evaluate equally. -/
 theorem constructExprRel_applyRelOp_eq
     (op : Cst.RelOp) (e₁ e₂ : Expr) (req : Request) (es : Entities)
-    (v₁ v₂ : Value) :
+    (v₁ v₂ : Value) (hop : op ≠ .rInvalidSingleEq) :
     evaluate e₁ req es = .ok v₁ →
     evaluate e₂ req es = .ok v₂ →
     evaluate (Cst.constructExprRel op e₁ e₂) req es = Cst.applyRelOp op v₁ v₂ es := by
   intro he₁ he₂
   cases op <;>
-    simp [Cst.constructExprRel, Cst.applyRelOp, evaluate, he₁, he₂,
+    simp_all [Cst.constructExprRel, Cst.applyRelOp, evaluate,
           bind, Except.bind]
 
 /-- Collapse the `String ⊕ List String` shape from the translator's `toHasRhs?`
@@ -1974,7 +1974,9 @@ theorem Cst.Expr.toAttr?_consistent (e : Cst.Expr) :
             cases tl with
             | cons _ _ => simp [Cst.Relation.toExprOrSpecial?]
             | nil =>
-              simp [Cst.Relation.toExprOrSpecial?, Cst.ExprOrSpecial.toValidAttr?, Option.bind_assoc]
+              obtain ⟨hdOp, hdSnd⟩ := hd
+              cases hdOp <;>
+                simp [Cst.Relation.toExprOrSpecial?, Cst.ExprOrSpecial.toValidAttr?, Option.bind_assoc]
           | nil =>
             cases hax : ae.extended with
             | cons _ _ =>
@@ -2054,7 +2056,16 @@ theorem Cst.Expr.toAttr?_consistent (e : Cst.Expr) :
                         simp [Cst.Expr.toAttr?, hoe, hae, hrel, hext, hax, hmx, hop, hn]
                       rw [hL]
                       simp [Cst.ExprOrSpecial.toValidAttr?, Option.bind_assoc]
-
+                  | nOverBang =>
+                    have hL : Cst.Expr.toAttr? (.expr ⟨.edOr o⟩) = none := by
+                      simp [Cst.Expr.toAttr?, hoe, hae, hrel, hext, hax, hmx, hop]
+                    rw [hL]
+                    simp
+                  | nOverDash =>
+                    have hL : Cst.Expr.toAttr? (.expr ⟨.edOr o⟩) = none := by
+                      simp [Cst.Expr.toAttr?, hoe, hae, hrel, hext, hax, hmx, hop]
+                    rw [hL]
+                    simp
 
 /-- Key function the CST evaluator uses to sort record entries. -/
 @[expose] def recInitKeyed (ri : Cst.RecInit) : Attr × Cst.RecInit :=
@@ -2384,7 +2395,7 @@ theorem isSingleUID_toEntityUID {e : Cst.Expr} :
 theorem prScopeValid_toPRScope {v : Cst.VariableDef} :
     v.prScopeValid? = true → (v.toPRScope?).isSome := by
   intro h
-  obtain ⟨var, ety, ineq⟩ := v
+  obtain ⟨var, _, ety, ineq⟩ := v
   simp only [Cst.VariableDef.prScopeValid?] at h
   simp only [Cst.VariableDef.toPRScope?]
   cases ineq with
@@ -2430,13 +2441,13 @@ theorem prScopeValid_toPRScope {v : Cst.VariableDef} :
           | some etyName =>
             have ht' : t.toEntityType? = some etyName := by simpa [Cst.AddExpr.toEntityType?] using ht
             simp [hu, ht']
-    | rLess | rLessEq | rGreater | rGreaterEq | rNotEq => simp at h
+    | rLess | rLessEq | rGreater | rGreaterEq | rNotEq | rInvalidSingleEq => simp at h
 
 -- `actionScopeValid?` implies the translator's `toActionScope?` succeeds.
 theorem actionScopeValid_toActionScope {v : Cst.VariableDef} :
     v.var = .idAction → v.actionScopeValid? = true → (v.toActionScope?).isSome := by
   intro hvar h
-  obtain ⟨var, ety, ineq⟩ := v
+  obtain ⟨var, _, ety, ineq⟩ := v
   subst hvar
   simp only [Cst.VariableDef.actionScopeValid?, Bool.and_eq_true] at h
   obtain ⟨hety, hineq⟩ := h
@@ -2495,7 +2506,7 @@ theorem actionScopeValid_toActionScope {v : Cst.VariableDef} :
               simp only [Cst.Expr.toEntityUIDs?, hr', Cst.containsOnlyActionTypes?,
                          Cst.isAction?]
               simpa using fun u hu2 => hineq u.ty (List.mem_map.mpr ⟨u, hu2, rfl⟩)
-      | rLess | rLessEq | rGreater | rGreaterEq | rNotEq => simp at hineq
+      | rLess | rLessEq | rGreater | rGreaterEq | rNotEq | rInvalidSingleEq => simp at hineq
 
 -- Headline agreement: structural scope validity implies the translator's
 -- `extractScope?` succeeds (the direction collector completeness needs).
@@ -2506,7 +2517,7 @@ theorem scopeValid_extractScope {vars : List Cst.VariableDef} :
   | [] | [_] | [_, _] | _ :: _ :: _ :: _ :: _ => simp [Cst.scopeValid?] at h
   | [a, b, c] =>
     simp only [Cst.scopeValid?, Bool.and_eq_true] at h
-    obtain ⟨⟨⟨⟨⟨hA, hAv⟩, hB⟩, hBv⟩, hC⟩, hCv⟩ := h
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨hua, hub⟩, huc⟩, hA⟩, hAv⟩, hB⟩, hBv⟩, hC⟩, hCv⟩ := h
     have hAvar : a.var = .idAction ∨ True := Or.inr trivial
     simp only [Cst.extractScope?]
     -- principal
@@ -2541,6 +2552,18 @@ theorem scopeValid_extractScope {vars : List Cst.VariableDef} :
         cases hrs : c.toResourceScope? with
         | none => simp [hrs] at hRS
         | some rs => simp
+
+/-- If the scope is valid, then no scope variable has a type annotation
+    (`principal : T`). -/
+theorem scopeValid_noUnusedType {vars : List Cst.VariableDef} :
+    Cst.scopeValid? vars = true → vars.all (·.unusedType.isNone) = true := by
+  intro h
+  match vars with
+  | [] | [_] | [_, _] | _ :: _ :: _ :: _ :: _ => simp [Cst.scopeValid?] at h
+  | [a, b, c] =>
+    simp only [Cst.scopeValid?, Bool.and_eq_true] at h
+    obtain ⟨⟨⟨⟨⟨⟨⟨⟨hua, hub⟩, huc⟩, _⟩, _⟩, _⟩, _⟩, _⟩, _⟩ := h
+    simp [hua, hub, huc]
 
 /- Forward translation helpers (used by the policy-translation soundness proof) -/
 
@@ -2602,7 +2625,7 @@ theorem toPRScope_leaf_isSome {vd : Cst.VariableDef} {scope : Scope} {v : Var}
     ∃ leaf, vd.toExpr.toAExpr? = some leaf := by
   have hv2 : (vd.var.varToAddExpr).toAExpr? = some (Expr.var v) := by
     simp [Cst.AddExpr.toAExpr?, hv, Cst.ExprOrSpecial.toExpr?]
-  obtain ⟨var, et, ineq⟩ := vd
+  obtain ⟨var, _, et, ineq⟩ := vd
   simp only [Cst.VariableDef.toExpr, Cst.VariableDef.toAndExpr]
   match ineq, et, hscope with
   | none, none, hscope =>
@@ -2647,7 +2670,7 @@ theorem toPRScope_leaf_isSome {vd : Cst.VariableDef} {scope : Scope} {v : Var}
 theorem action_leaf_isSome {va : Cst.VariableDef} {as : ActionScope}
     (has : va.toActionScope? = some as) :
     ∃ leaf, va.toExpr.toAExpr? = some leaf := by
-  obtain ⟨var, et, ineq⟩ := va
+  obtain ⟨var, _, et, ineq⟩ := va
   simp only [Cst.VariableDef.toExpr, Cst.VariableDef.toAndExpr]
   cases var
   case idAction =>
@@ -2694,6 +2717,7 @@ theorem action_leaf_isSome {va : Cst.VariableDef} {as : ActionScope}
         | rGreater => simp [Cst.VariableDef.toActionScope?, Cst.VariableDef.toActionScopeAux?] at has
         | rGreaterEq => simp [Cst.VariableDef.toActionScope?, Cst.VariableDef.toActionScopeAux?] at has
         | rNotEq => simp [Cst.VariableDef.toActionScope?, Cst.VariableDef.toActionScopeAux?] at has
+        | rInvalidSingleEq => simp [Cst.VariableDef.toActionScope?, Cst.VariableDef.toActionScopeAux?] at has
   all_goals simp [Cst.VariableDef.toActionScope?, Cst.VariableDef.toActionScopeAux?] at has
 
 /-- Forward leaf translation for a condition. -/
