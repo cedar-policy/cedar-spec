@@ -256,7 +256,7 @@ public def typeOfTemplate (t : Template) (env : TypeEnv) (pT rT : EntityType) : 
       typeOfAnd r (typeOf (substituteAction a t.condition.toExpr) ∅ env)))
 
 /--
-Check that template `t` is Boolean-typed in `env`, for all possible links
+Check that template `t` is Boolean-typed in `env`, for all candidate links.
 -/
 public def typecheckTemplate (t : Template) (id : PolicyID) (env : TypeEnv) : Except ValidationError TypedExpr :=
   -- Checking with `?principal : typeof(principal)` and `?resource : typeof(resource)` is representative of all links
@@ -283,9 +283,10 @@ public def _root_.Cedar.Spec.Template.checkEntities (schema : Schema) (t : Templ
   Validation.checkEntities schema t.condition.toExpr
 
 /--
-Validate an unlinked template to check that all possible links are boolean-typed
-under all environments, and there is at least one link possible which is not
-guaranteed to be false under all environments.
+Validate an unlinked template to check that all candidate links are boolean-typed
+under all environments, and there is at least one candidate link which is not
+guaranteed to be false under all environments. The candidate links are every way
+of filling the template's slots with entities valid according to `schema`.
 -/
 public def validateTemplate (t : Template) (id : PolicyID) (schema : Schema) : ValidationResult := do
   (t.checkEntities schema).mapError (.typeError id)

@@ -33,12 +33,15 @@ import all Cedar.Validation.Validator -- unfolds `typeOfTemplate`, `typecheckPol
 /-!
 Template validation is sound and complete.
 
+The theorems relate a template to all of its candidate links (every way of
+filling its slots with entities valid according to the schema).
+
 * `template_validation_iff`: a template is valid if and only if each of its
-  links is valid or impossible, and at least one is valid.
+  candidate links is valid or impossible, and at least one is valid.
 * `template_impossible_iff`: a template is impossible if and only if each of
-  its links is impossible.
+  its candidate links is impossible.
 * `template_error_iff`: a template is invalid (but not impossible) if and only if
-  some link is invalid (but not impossible).
+  some candidate link is invalid (but not impossible).
 -/
 
 @[expose] public section
@@ -584,7 +587,7 @@ theorem validate_or_impossible {p : Policy} {schema : Schema} :
 ----- Main theorems -----
 
 /--
-Every link of a valid template is valid, or is impossible.
+Every candidate link of a valid template is valid, or is impossible.
 -/
 theorem template_validation_is_sound (t : Template) (id : PolicyID) (slotEnv : SlotEnv) (p : Policy)
   (schema : Schema)
@@ -600,7 +603,7 @@ theorem template_validation_is_sound (t : Template) (id : PolicyID) (slotEnv : S
   exact ⟨_, hc⟩
 
 /--
-A valid template has at least one valid link.
+A valid template has at least one candidate link that is valid.
 -/
 theorem validated_template_has_valid_link (t : Template) (id : PolicyID) (schema : Schema)
   (hwf : schema.validateWellFormed = .ok ()) (hd : t.SlotsDistinct)
@@ -617,8 +620,8 @@ theorem validated_template_has_valid_link (t : Template) (id : PolicyID) (schema
   exact (typecheckPolicy_eq ..).trans hc
 
 /--
-If template validation reports the template impossible, every link of it with
-valid slot entities is impossible.
+If template validation reports the template impossible, every candidate link of
+it, with valid slot entities, is impossible.
 -/
 theorem template_impossible_links_impossible (t : Template) (id : PolicyID) (slotEnv : SlotEnv)
   (p : Policy) (schema : Schema)
@@ -640,8 +643,8 @@ theorem template_impossible_links_impossible (t : Template) (id : PolicyID) (slo
   exact ⟨_, hc, hty.elim id (·.trans hff)⟩
 
 /--
-If template validation fails other than as impossible, some link of the
-template with valid slot entities fails validation with the same error.
+If template validation fails other than as impossible, some candidate link of the
+template, with valid slot entities, fails validation with the same error.
 -/
 theorem template_error_has_failing_link (t : Template) (id : PolicyID) (schema : Schema)
   (e : ValidationError)
@@ -676,8 +679,9 @@ theorem template_error_has_failing_link (t : Template) (id : PolicyID) (schema :
   simp [hfirst _ hok herr, bind, Except.bind]
 
 /--
-Completeness of template validation: if each link of `t` with valid slot
-entities is valid or impossible, and at least one is valid, then `t` is valid.
+Completeness of template validation: if each candidate link of `t`, with valid
+slot entities, is valid or impossible, and at least one is valid, then `t` is
+valid.
 -/
 theorem template_validation_is_complete (t : Template) (id : PolicyID) (schema : Schema)
   (hwf : schema.validateWellFormed = .ok ()) (hd : t.SlotsDistinct)
@@ -706,9 +710,9 @@ theorem template_validation_is_complete (t : Template) (id : PolicyID) (schema :
 ----- Biconditionals composed from the above theorems -----
 
 /--
-A template is valid if and only if each of its links with valid slot entities
-is valid or impossible (well-typed, but always false), and at least one is
-valid.
+A template is valid if and only if each of its candidate links, with valid slot
+entities, is valid or impossible (well-typed, but always false), and at least
+one is valid.
 -/
 theorem template_validation_iff (t : Template) (id : PolicyID) (schema : Schema)
   (hwf : schema.validateWellFormed = .ok ()) (hd : t.SlotsDistinct) :
@@ -722,8 +726,8 @@ theorem template_validation_iff (t : Template) (id : PolicyID) (schema : Schema)
     λ ⟨hall, hvalid⟩ => template_validation_is_complete t id schema hwf hd hall hvalid⟩
 
 /--
-A template is invalid (and not impossible) if and only if there is an invalid
-(and not impossible) link.
+A template is invalid (and not impossible) if and only if some candidate link is
+invalid (and not impossible).
 -/
 theorem template_error_iff (t : Template) (id : PolicyID) (schema : Schema)
   (hwf : schema.validateWellFormed = .ok ()) (hd : t.SlotsDistinct)
@@ -748,7 +752,8 @@ theorem template_error_iff (t : Template) (id : PolicyID) (schema : Schema)
       simp_all
 
 /--
-A template is impossible if and only if every link of it with valid slot entities is impossible.
+A template is impossible if and only if every candidate link of it, with valid
+slot entities, is impossible.
 -/
 theorem template_impossible_iff (t : Template) (id : PolicyID) (schema : Schema)
   (hwf : schema.validateWellFormed = .ok ()) (hd : t.SlotsDistinct)
