@@ -23,7 +23,7 @@ use cedar_drt_inner::{
     fuzz_target,
     tpe::{
         TpeFuzzTargetInput, passes_policyset_validation, passes_request_validation,
-        test_tpe_is_authorized_equiv,
+        test_tpe_is_authorized_equiv, with_probes,
     },
 };
 use cedar_lean_ffi::CedarLeanFfi;
@@ -37,7 +37,7 @@ fuzz_target!(|input: TpeFuzzTargetInput| {
     if let Ok(schema) = Schema::try_from(input.abac_input.schema) {
         debug!("Schema: {schemafile_string}");
         let validator = Validator::new(schema.clone());
-        let policyset = input.abac_input.policy.into_policy_set();
+        let policyset = with_probes(input.abac_input.policy.into_policy_set(), &input.probes);
         if passes_policyset_validation(&validator, &policyset) {
             let ffi = CedarLeanFfi::new();
             for (request, partial_request) in input

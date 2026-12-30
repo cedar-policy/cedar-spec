@@ -1009,9 +1009,9 @@ mod test {
             attrs: Some(BTreeMap::from([
                 (
                     "name".into(),
-                    RestrictedExpression::new_string("Alice".into()),
+                    RestrictedExpression::new_string("Alice".into()).into(),
                 ),
-                ("age".into(), RestrictedExpression::new_long(30)),
+                ("age".into(), PartialAttribute::Present),
             ])),
             ancestors: None,
             tags: None,
@@ -1029,14 +1029,28 @@ mod test {
             attrs: Some(BTreeMap::from([
                 (
                     "name".into(),
-                    RestrictedExpression::new_string("Alice".into()),
+                    RestrictedExpression::new_string("Alice".into()).into(),
                 ),
-                ("age".into(), RestrictedExpression::new_string("30".into())),
+                (
+                    "age".into(),
+                    RestrictedExpression::new_string("30".into()).into(),
+                ),
             ])),
+            ..user.clone()
+        };
+        assert_matches!(
+            ffi.validate_partial_entities(lean_schema.clone(), &[ill_typed])
+                .expect("Lean FFI call failed"),
+            ValidationResponse::Error(_)
+        );
+
+        // A required attribute cannot be absent
+        let absent_required = UncheckedPartialEntity {
+            attrs: Some(BTreeMap::from([("age".into(), PartialAttribute::Absent)])),
             ..user
         };
         assert_matches!(
-            ffi.validate_partial_entities(lean_schema, &[ill_typed])
+            ffi.validate_partial_entities(lean_schema, &[absent_required])
                 .expect("Lean FFI call failed"),
             ValidationResponse::Error(_)
         );

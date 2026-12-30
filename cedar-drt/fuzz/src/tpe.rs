@@ -23,13 +23,14 @@ use cedar_lean_ffi::{
 };
 use cedar_policy::pst::{Clause, Expr, UnaryOp};
 use cedar_policy::{
-    Entities, Entity, EntityId, EntityUid, PartialAttribute, PartialContext, PartialEntities,
-    PartialEntity, PartialEntityUid, PartialRecord, PartialRequest, PolicyId, PolicySet, Request,
-    RestrictedExpression, Schema, Validator,
+    Context, Entities, Entity, EntityId, EntityUid, PartialAttribute, PartialContext,
+    PartialEntities, PartialEntity, PartialEntityUid, PartialRecord, PartialRequest, Policy,
+    PolicyId, PolicySet, Request, RestrictedExpression, Schema, Validator,
 };
-use cedar_policy_core::ast::{self, Value};
+use cedar_policy_core::ast::{self, Value, ValueKind};
 use cedar_policy_core::extensions::Extensions;
 use cedar_policy_core::tpe::residual::Residual;
+use cedar_policy_core::validator::types::{Attributes, Type};
 use cedar_policy_generators::{
     abac::ABACRequest, hierarchy::HierarchyGenerator, schema, schema_gen::SchemaGen,
     settings::ABACSettings,
@@ -108,26 +109,221 @@ pub fn schema_and_requests_size_hint(
     ]))
 }
 
-fn to_restricted_exprs<'a>(
-    pairs: impl Iterator<Item = (&'a SmolStr, &'a ast::PartialValue)>,
-) -> BTreeMap<SmolStr, RestrictedExpression> {
-    pairs
-        .map(|(k, v)| {
-            (
-                k.clone(),
-                ast::RestrictedExpr::from(Value::try_from(v.clone()).unwrap()).into(),
-            )
-        })
-        .collect()
+/// Downgrade one concrete attribute value of declared type `ty` into an arbitrary
+/// [`PartialAttribute`].
+///
+/// Only emits [`PartialAttribute::Absent`] for a declared optional attribute missing from a
+/// nested record, so the result stays valid and consistent with `value`.
+fn arbitrary_partial_attribute(
+    value: &Value,
+    ty: Option<&Type>,
+    u: &mut Unstructured<'_>,
+) -> arbitrary::Result<PartialAttribute> {
+    if let ValueKind::Record(fields) = value.value_kind() {
+        if u.ratio(1, 2)? {
+            let declared = match ty {
+                Some(Type::Record { attrs, .. }) => Some(attrs),
+                _ => None,
+            };
+            return Ok(PartialAttribute::Record(PartialRecord::new(
+                arbitrary_partial_fields(fields.as_ref(), declared, u)?,
+            )));
+        }
+    }
+    Ok(match u.int_in_range::<u8>(0..=2)? {
+        0 => PartialAttribute::Value(RestrictedExpression::from(ast::RestrictedExpr::from(
+            value.clone(),
+        ))),
+        1 => PartialAttribute::Present,
+        _ => PartialAttribute::Unknown,
+    })
 }
 
-/// A partial record stating each of `exprs` as a known value
-fn known_record(exprs: BTreeMap<SmolStr, RestrictedExpression>) -> PartialRecord {
-    PartialRecord::new(
-        exprs
-            .into_iter()
-            .map(|(k, v)| (k, PartialAttribute::from(v))),
-    )
+/// Downgrade the concrete fields of a record whose declared attributes are `declared`.
+///
+/// A stated field may be omitted, leaving it to the schema-inferred default. A declared field the
+/// record lacks is optional (the record is valid), so it may be stated `Absent`.
+fn arbitrary_partial_fields(
+    fields: &BTreeMap<SmolStr, Value>,
+    declared: Option<&Attributes>,
+    u: &mut Unstructured<'_>,
+) -> arbitrary::Result<Vec<(SmolStr, PartialAttribute)>> {
+    let mut out = Vec::new();
+    for (k, v) in fields {
+        // `ratio` is `true` once the input is exhausted, so keeping data is the default.
+        if !u.ratio(4, 5)? {
+            continue;
+        }
+        let ty = declared
+            .and_then(|d| d.get_attr(k))
+            .map(|at| at.attr_type.as_ref());
+        out.push((k.clone(), arbitrary_partial_attribute(v, ty, u)?));
+    }
+    for (k, _) in declared.into_iter().flat_map(Attributes::iter) {
+        if !fields.contains_key(k) && u.ratio(1, 2)? {
+            out.push((k.clone(), PartialAttribute::Absent));
+        }
+    }
+    Ok(out)
+}
+
+/// Downgrade concrete attributes or tags with declared attributes `declared` (`None` for tags);
+/// every state produced is schema-valid, so the result passes the validation gate in
+/// `PartialEntity::new`/`PartialRequest::new`.
+fn to_partial_attrs<'a>(
+    pairs: impl Iterator<Item = (&'a SmolStr, &'a ast::PartialValue)>,
+    declared: Option<&Attributes>,
+    u: &mut Unstructured<'_>,
+) -> arbitrary::Result<PartialRecord> {
+    let fields = pairs
+        .map(|(k, v)| Ok((k.clone(), Value::try_from(v.clone())?)))
+        .collect::<Result<BTreeMap<_, _>, ast::PartialValueToValueError>>()
+        .map_err(|_| arbitrary::Error::IncorrectFormat)?;
+    Ok(PartialRecord::new(arbitrary_partial_fields(
+        &fields, declared, u,
+    )?))
+}
+
+/// Downgrade concrete tags whose values have type `tag_ty`. A tag from `tag_keys` the entity lacks
+/// may be stated `Absent`; nothing may be stated when the entity type declares no tags.
+fn to_partial_tags<'a>(
+    pairs: impl Iterator<Item = (&'a SmolStr, &'a ast::PartialValue)>,
+    tag_ty: Option<&Type>,
+    tag_keys: &[SmolStr],
+    u: &mut Unstructured<'_>,
+) -> arbitrary::Result<PartialRecord> {
+    let tags = pairs
+        .map(|(k, v)| Ok((k.clone(), Value::try_from(v.clone())?)))
+        .collect::<Result<BTreeMap<_, _>, ast::PartialValueToValueError>>()
+        .map_err(|_| arbitrary::Error::IncorrectFormat)?;
+    let mut out = Vec::new();
+    for (k, v) in &tags {
+        if u.ratio(4, 5)? {
+            out.push((k.clone(), arbitrary_partial_attribute(v, tag_ty, u)?));
+        }
+    }
+    if tag_ty.is_some() {
+        for k in tag_keys {
+            if !tags.contains_key(k) && u.ratio(1, 2)? {
+                out.push((k.clone(), PartialAttribute::Absent));
+            }
+        }
+    }
+    Ok(PartialRecord::new(out))
+}
+
+/// A concrete value of a different kind than `v`, so it is ill-typed wherever `v` is well typed.
+fn ill_typed_like(v: &Value) -> Value {
+    match v.value_kind() {
+        ValueKind::Lit(ast::Literal::Long(_)) => Value::from("ill-typed"),
+        _ => Value::from(0),
+    }
+}
+
+fn value_attr(v: &Value) -> PartialAttribute {
+    PartialAttribute::Value(RestrictedExpression::from(ast::RestrictedExpr::from(
+        v.clone(),
+    )))
+}
+
+/// An arbitrary, possibly schema-violating, state for the concrete value `v`: a nested partial
+/// record (also where `v` is not a record), an ill-typed value, or any of the plain states.
+fn unchecked_partial_value(
+    v: &Value,
+    depth: u32,
+    u: &mut Unstructured<'_>,
+) -> arbitrary::Result<PartialAttribute> {
+    Ok(match u.int_in_range::<u8>(0..=6)? {
+        1 => PartialAttribute::Present,
+        2 => PartialAttribute::Absent,
+        3 => PartialAttribute::Unknown,
+        4 if depth > 0 => {
+            let empty = BTreeMap::new();
+            let fields = match v.value_kind() {
+                ValueKind::Record(fields) => fields.as_ref(),
+                _ => &empty,
+            };
+            PartialAttribute::Record(PartialRecord::new(unchecked_partial_fields(
+                fields.iter(),
+                depth - 1,
+                u,
+            )?))
+        }
+        5 => value_attr(&ill_typed_like(v)),
+        _ => value_attr(v),
+    })
+}
+
+/// As [`unchecked_partial_value`] for each field, sometimes adding a field no schema declares.
+fn unchecked_partial_fields<'a>(
+    fields: impl Iterator<Item = (&'a SmolStr, &'a Value)>,
+    depth: u32,
+    u: &mut Unstructured<'_>,
+) -> arbitrary::Result<BTreeMap<SmolStr, PartialAttribute>> {
+    let mut out = BTreeMap::new();
+    for (k, v) in fields {
+        if u.ratio(5, 6)? {
+            out.insert(k.clone(), unchecked_partial_value(v, depth, u)?);
+        }
+    }
+    if !u.ratio(3, 4)? {
+        let state = match u.int_in_range::<u8>(0..=3)? {
+            0 => PartialAttribute::Absent,
+            1 => PartialAttribute::Unknown,
+            2 => PartialAttribute::Present,
+            _ => value_attr(&Value::from(1)),
+        };
+        out.insert(SmolStr::new_static("tpe_drt_undeclared"), state);
+    }
+    Ok(out)
+}
+
+/// As [`to_partial_attrs`], but without a schema, so the result may violate it, e.g. with
+/// `Absent` for a required attribute, an undeclared attribute, or a partial record where the
+/// declared type is not a record.
+///
+/// That is on purpose: the validation targets check that Rust and Lean agree on which inputs are
+/// rejected.
+fn unchecked_partial_attrs<'a>(
+    pairs: impl Iterator<Item = (&'a SmolStr, &'a ast::PartialValue)>,
+    u: &mut Unstructured<'_>,
+) -> arbitrary::Result<BTreeMap<SmolStr, PartialAttribute>> {
+    let fields = pairs
+        .map(|(k, v)| Ok((k.clone(), Value::try_from(v.clone())?)))
+        .collect::<Result<BTreeMap<_, _>, ast::PartialValueToValueError>>()
+        .map_err(|_| arbitrary::Error::IncorrectFormat)?;
+    unchecked_partial_fields(fields.iter(), 2, u)
+}
+
+fn concrete_context(context: &ast::Context) -> arbitrary::Result<Context> {
+    let ast::Context::Value(fields) = context else {
+        return Err(arbitrary::Error::IncorrectFormat);
+    };
+    Context::from_pairs(fields.iter().map(|(k, v)| {
+        (
+            k.to_string(),
+            RestrictedExpression::from(ast::RestrictedExpr::from(v.clone())),
+        )
+    }))
+    .map_err(|_| arbitrary::Error::IncorrectFormat)
+}
+
+fn to_partial_context(
+    context: &ast::Context,
+    action: &ast::EntityUID,
+    schema: &Schema,
+    u: &mut Unstructured<'_>,
+) -> arbitrary::Result<PartialContext> {
+    let ast::Context::Value(fields) = context else {
+        return Err(arbitrary::Error::IncorrectFormat);
+    };
+    let declared = match schema.as_ref().context_type(action) {
+        Some(Type::Record { attrs, .. }) => Some(attrs),
+        _ => None,
+    };
+    let record = arbitrary_partial_fields(fields.as_ref(), declared, u)?;
+    PartialContext::from_partial_record(PartialRecord::new(record))
+        .map_err(|_| arbitrary::Error::IncorrectFormat)
 }
 
 /// Builds a partial entity whose uid and ancestors come from `entity` and whose attributes
@@ -137,30 +333,38 @@ fn entity_to_partial_entity(
     attrs_from: &Entity,
     u: &mut Unstructured<'_>,
     leafs: &HashSet<EntityUid>,
+    tag_keys: &[SmolStr],
     schema: &Schema,
 ) -> arbitrary::Result<PartialEntity> {
     let is_action = entity.uid().type_name().as_ref().is_action();
+    let et = schema
+        .as_ref()
+        .get_entity_type(entity.uid().type_name().as_ref());
+    let declared = et.map(|et| et.attributes());
+    let tag_ty = et.and_then(|et| et.tag_type());
     PartialEntity::new(
         entity.as_ref().uid().clone().into(),
         // Unknown attributes are an empty open record.
-        if !is_action && u.ratio(1, 4)? {
-            known_record(BTreeMap::new())
+        if is_action || u.ratio(3, 4)? {
+            to_partial_attrs(attrs_from.as_ref().attrs(), declared, u)?
         } else {
-            known_record(to_restricted_exprs(attrs_from.as_ref().attrs()))
+            PartialRecord::unknown()
         },
         // We can only mark ancestors of leaf nodes to unknown
-        if !is_action && leafs.contains(&entity.uid()) && u.ratio(1, 4)? {
-            None
-        } else {
+        if is_action || !leafs.contains(&entity.uid()) || u.ratio(3, 4)? {
             Some(HashSet::from_iter(
                 entity.as_ref().ancestors().cloned().map(Into::into),
             ))
+        } else {
+            None
         },
         // Unknown tags are an empty open record.
-        if !is_action && u.ratio(1, 4)? {
-            known_record(BTreeMap::new())
+        if is_action {
+            PartialRecord::new(Vec::<(SmolStr, PartialAttribute)>::new())
+        } else if u.ratio(3, 4)? {
+            to_partial_tags(attrs_from.as_ref().tags(), tag_ty, tag_keys, u)?
         } else {
-            known_record(to_restricted_exprs(attrs_from.as_ref().tags()))
+            PartialRecord::unknown()
         },
         schema,
     )
@@ -210,6 +414,13 @@ pub fn entities_to_partial_entities<'a>(
             leafs.remove(RefCast::ref_cast(a));
         }
     }
+    // Tag keys used anywhere in the hierarchy, which other entities may state `Absent`.
+    let mut tag_keys: Vec<SmolStr> = entities
+        .iter()
+        .flat_map(|e| e.as_ref().tags().map(|(k, _)| k.clone()))
+        .collect();
+    tag_keys.sort();
+    tag_keys.dedup();
     let partial_entities = if shuffle_attrs {
         // Sort for determinism: `HashSet` iteration order is unspecified
         let mut sorted: Vec<&Entity> = entities.iter().collect();
@@ -217,12 +428,14 @@ pub fn entities_to_partial_entities<'a>(
         sorted
             .iter()
             .zip(shuffle_within_entity_types(&sorted, u)?)
-            .map(|(e, attrs_from)| entity_to_partial_entity(e, attrs_from, u, &leafs, schema))
+            .map(|(e, attrs_from)| {
+                entity_to_partial_entity(e, attrs_from, u, &leafs, &tag_keys, schema)
+            })
             .collect::<arbitrary::Result<Vec<PartialEntity>>>()?
     } else {
         entities
             .iter()
-            .map(|e| entity_to_partial_entity(e, e, u, &leafs, schema))
+            .map(|e| entity_to_partial_entity(e, e, u, &leafs, &tag_keys, schema))
             .collect::<arbitrary::Result<Vec<PartialEntity>>>()?
     };
     PartialEntities::from_partial_entities(partial_entities, schema)
@@ -234,7 +447,197 @@ pub fn entities_to_partial_entities<'a>(
 pub struct TpeFuzzTargetInput {
     pub abac_input: abac::FuzzTargetInput<true>,
     pub partial_requests: [PartialRequest; 8],
+    /// The components each of `partial_requests` was built from
+    pub request_parts: Vec<PartialRequestParts>,
     pub partial_entities: PartialEntities,
+    /// Policies probing declared attribute paths, to add to `abac_input.policy`
+    pub probes: Vec<Policy>,
+}
+
+/// The components of a [`PartialRequest`]
+#[derive(Debug, Clone)]
+pub struct PartialRequestParts {
+    pub principal: PartialEntityUid,
+    pub action: EntityUid,
+    pub resource: PartialEntityUid,
+    pub context: PartialContext,
+}
+
+impl PartialRequestParts {
+    pub fn to_request(
+        &self,
+        context: PartialContext,
+        schema: &Schema,
+    ) -> Result<PartialRequest, cedar_policy::PartialRequestCreationError> {
+        PartialRequest::new(
+            self.principal.clone(),
+            self.action.clone(),
+            self.resource.clone(),
+            context,
+            schema,
+        )
+    }
+}
+
+/// `policies` with `probes` added
+pub fn with_probes(mut policies: PolicySet, probes: &[Policy]) -> PolicySet {
+    for p in probes {
+        // probe ids are distinct from the generated policy's
+        let _ = policies.add(p.clone());
+    }
+    policies
+}
+
+/// Is `s` usable as an identifier in extended `has` (`e has a.b`)?
+fn is_ident(s: &str) -> bool {
+    const RESERVED: &[&str] = &[
+        "true", "false", "if", "then", "else", "in", "is", "like", "has", "__cedar",
+    ];
+    let mut chars = s.chars();
+    chars
+        .next()
+        .is_some_and(|c| c == '_' || c.is_ascii_alphabetic())
+        && chars.all(|c| c == '_' || c.is_ascii_alphanumeric())
+        && !RESERVED.contains(&s)
+}
+
+/// The declared attributes of a value of type `ty`: a record, or a single entity type
+fn declared_attrs(schema: &Schema, ty: &Type) -> Vec<(SmolStr, Type)> {
+    let attrs = match ty {
+        Type::Record { attrs, .. } => Some(attrs),
+        Type::Entity(cedar_policy_core::validator::types::EntityKind::Entity(lub)) => lub
+            .get_single_entity()
+            .and_then(|ety| schema.as_ref().get_entity_type(ety))
+            .map(|et| et.attributes()),
+        _ => None,
+    };
+    attrs
+        .into_iter()
+        .flat_map(Attributes::iter)
+        .map(|(k, at)| (k.clone(), at.attr_type.as_ref().clone()))
+        .collect()
+}
+
+/// A path of declared attributes starting from attributes `attrs`, following records and entity
+/// references.
+fn arbitrary_attr_path(
+    schema: &Schema,
+    mut attrs: Vec<(SmolStr, Type)>,
+    u: &mut Unstructured<'_>,
+) -> arbitrary::Result<Vec<SmolStr>> {
+    let mut path = Vec::new();
+    while path.len() < 3 {
+        if attrs.is_empty() || (!path.is_empty() && !u.ratio(2, 3)?) {
+            break;
+        }
+        let (k, next) = u.choose(&attrs)?.clone();
+        path.push(k);
+        attrs = declared_attrs(schema, &next);
+    }
+    Ok(path)
+}
+
+/// `var has p₁ && var.p₁ has p₂ && …` for `path`, using extended `has` when every name is an
+/// identifier
+fn has_chain(var: &str, path: &[SmolStr]) -> String {
+    if path.iter().all(|a| is_ident(a)) {
+        return format!("({var} has {})", path.join("."));
+    }
+    let mut access = var.to_string();
+    let mut steps = Vec::new();
+    for a in path {
+        steps.push(format!("{access} has {a:?}"));
+        access = format!("{access}[{a:?}]");
+    }
+    format!("({})", steps.join(" && "))
+}
+
+fn access(var: &str, path: &[SmolStr]) -> String {
+    path.iter()
+        .fold(var.to_string(), |e, a| format!("{e}[{a:?}]"))
+}
+
+/// Up to three policies whose conditions read declared attribute paths of the request variables:
+/// `has` chains, comparing an attribute with itself (which folds whole records), and comparing
+/// the same path of the principal and resource. Only policies that pass strict validation are
+/// kept, so a bad probe can't discard the input.
+pub fn arbitrary_probe_policies(
+    schema: &Schema,
+    u: &mut Unstructured<'_>,
+) -> arbitrary::Result<Vec<Policy>> {
+    let validator = Validator::new(schema.clone());
+    let actions: Vec<_> = schema
+        .as_ref()
+        .action_ids()
+        .filter(|a| {
+            a.applies_to_principals().next().is_some() && a.applies_to_resources().next().is_some()
+        })
+        .collect();
+    let mut probes = Vec::new();
+    if actions.is_empty() {
+        return Ok(probes);
+    }
+    for i in 0..u.int_in_range::<u8>(1..=3)? {
+        let action = *u.choose(&actions)?;
+        let principals: Vec<_> = action.applies_to_principals().collect();
+        let resources: Vec<_> = action.applies_to_resources().collect();
+        let p_ty = *u.choose(&principals)?;
+        let r_ty = *u.choose(&resources)?;
+        let entity_attrs = |ety: &ast::EntityType| {
+            schema
+                .as_ref()
+                .get_entity_type(ety)
+                .into_iter()
+                .flat_map(|et| et.attributes().iter())
+                .map(|(k, at)| (k.clone(), at.attr_type.as_ref().clone()))
+                .collect::<Vec<_>>()
+        };
+        let (var, var_attrs) = match u.int_in_range::<u8>(0..=2)? {
+            0 => ("principal", entity_attrs(p_ty)),
+            1 => ("resource", entity_attrs(r_ty)),
+            _ => match action.context_type() {
+                Some(ty) => ("context", declared_attrs(schema, ty)),
+                None => continue,
+            },
+        };
+        let path = arbitrary_attr_path(schema, var_attrs, u)?;
+        if path.is_empty() {
+            continue;
+        }
+        let guard = has_chain(var, &path);
+        let cond = match u.int_in_range::<u8>(0..=2)? {
+            0 => format!(
+                "{guard} && {} == {}",
+                access(var, &path),
+                access(var, &path)
+            ),
+            1 => guard,
+            _ if p_ty == r_ty && var != "context" => format!(
+                "{} && {} && {} == {}",
+                has_chain("principal", &path),
+                has_chain("resource", &path),
+                access("principal", &path),
+                access("resource", &path)
+            ),
+            _ => guard,
+        };
+        let effect = if u.arbitrary()? { "permit" } else { "forbid" };
+        let text = format!(
+            "{effect}(principal is {p_ty}, action == {}, resource is {r_ty}) when {{ {cond} }};",
+            action.name()
+        );
+        let Ok(policy) = Policy::parse(Some(PolicyId::new(format!("tpe_probe{i}"))), &text) else {
+            continue;
+        };
+        let Ok(set) = PolicySet::from_policies([policy.clone()]) else {
+            continue;
+        };
+        if passes_policyset_validation(&validator, &set) {
+            debug!("probe: {text}");
+            probes.push(policy);
+        }
+    }
+    Ok(probes)
 }
 
 fn maybe_eid(
@@ -243,10 +646,10 @@ fn maybe_eid(
 ) -> arbitrary::Result<PartialEntityUid> {
     Ok(PartialEntityUid::new(
         uid.entity_type().clone().into(),
-        if u.ratio(1, 4)? {
-            None
-        } else {
+        if u.ratio(3, 4)? {
             Some(EntityId::new(uid.eid()))
+        } else {
+            None
         },
     ))
 }
@@ -268,15 +671,10 @@ pub fn make_unchecked_partial_request(
         principal: maybe_eid(&req.principal, u)?,
         action: action_from.action.clone().into(),
         resource: maybe_eid(&req.resource, u)?,
-        context: if u.ratio(1, 4)? {
-            None
+        context: if u.ratio(3, 4)? {
+            Some(unchecked_partial_fields(context.iter(), 2, u)?)
         } else {
-            Some(
-                context
-                    .iter()
-                    .map(|(k, v)| (k.clone(), ast::RestrictedExpr::from(v.clone()).into()))
-                    .collect(),
-            )
+            None
         },
     })
 }
@@ -287,40 +685,62 @@ pub fn entity_to_unchecked_partial_entity(
 ) -> arbitrary::Result<UncheckedPartialEntity> {
     Ok(UncheckedPartialEntity {
         uid: entity.uid(),
-        attrs: if u.ratio(1, 4)? {
-            None
+        attrs: if u.ratio(3, 4)? {
+            Some(unchecked_partial_attrs(entity.as_ref().attrs(), u)?)
         } else {
-            Some(to_restricted_exprs(entity.as_ref().attrs()))
+            None
         },
-        ancestors: if u.ratio(1, 4)? {
-            None
-        } else {
+        ancestors: if u.ratio(3, 4)? {
             Some(HashSet::from_iter(
                 entity.as_ref().ancestors().cloned().map(Into::into),
             ))
-        },
-        tags: if u.ratio(1, 4)? {
-            None
         } else {
-            Some(to_restricted_exprs(entity.as_ref().tags()))
+            None
+        },
+        // Unchecked tags may state a tag on an entity type that declares none.
+        tags: if u.ratio(3, 4)? {
+            Some(unchecked_partial_attrs(entity.as_ref().tags(), u)?)
+        } else {
+            None
         },
     })
 }
 
-/// Construct a partial request from a concrete request, randomly dropping eids.
 pub fn make_partial_request(
     req: &ABACRequest,
     u: &mut Unstructured<'_>,
     schema: &Schema,
 ) -> arbitrary::Result<PartialRequest> {
-    PartialRequest::new(
-        maybe_eid(&req.principal, u)?,
-        req.action.clone().into(),
-        maybe_eid(&req.resource, u)?,
-        PartialContext::unknown(),
-        schema,
-    )
-    .map_err(|_| arbitrary::Error::IncorrectFormat)
+    make_partial_request_parts(req, u, schema).map(|(request, _)| request)
+}
+
+/// As [`make_partial_request`], also returning the components it was built from
+pub fn make_partial_request_parts(
+    req: &ABACRequest,
+    u: &mut Unstructured<'_>,
+    schema: &Schema,
+) -> arbitrary::Result<(PartialRequest, PartialRequestParts)> {
+    // The first choice is the default once the input is exhausted, so it keeps the most data.
+    let context: PartialContext = match u.int_in_range::<u8>(0..=2)? {
+        0 => PartialContext::from_concrete(
+            &concrete_context(&req.context)?,
+            &req.action.clone().into(),
+            schema,
+        )
+        .map_err(|_| arbitrary::Error::IncorrectFormat)?,
+        1 => to_partial_context(&req.context, &req.action, schema, u)?,
+        _ => PartialContext::unknown(),
+    };
+    let parts = PartialRequestParts {
+        principal: maybe_eid(&req.principal, u)?,
+        action: req.action.clone().into(),
+        resource: maybe_eid(&req.resource, u)?,
+        context,
+    };
+    let request = parts
+        .to_request(parts.context.clone(), schema)
+        .map_err(|_| arbitrary::Error::IncorrectFormat)?;
+    Ok((request, parts))
 }
 
 impl<'a> Arbitrary<'a> for TpeFuzzTargetInput {
@@ -331,19 +751,22 @@ impl<'a> Arbitrary<'a> for TpeFuzzTargetInput {
             .clone()
             .try_into()
             .map_err(|_| arbitrary::Error::IncorrectFormat)?;
-        let partial_requests = abac_input
+        let (partial_requests, request_parts): (Vec<_>, Vec<_>) = abac_input
             .requests
             .iter()
-            .map(|req| make_partial_request(req, u, &schema))
+            .map(|req| make_partial_request_parts(req, u, &schema))
             .collect::<arbitrary::Result<Vec<_>>>()?
-            .try_into()
-            .unwrap();
+            .into_iter()
+            .unzip();
         let partial_entities =
             entities_to_partial_entities(abac_input.entities.iter(), false, u, &schema)?;
+        let probes = arbitrary_probe_policies(&schema, u)?;
         Ok(Self {
             abac_input,
-            partial_requests,
+            partial_requests: partial_requests.try_into().unwrap(),
+            request_parts,
             partial_entities,
+            probes,
         })
     }
 
@@ -617,9 +1040,9 @@ pub fn test_partial_entity_validation_equiv(
     let rust_err = entities.iter().find_map(|e| {
         PartialEntity::new(
             e.uid.clone(),
-            known_record(e.attrs.clone().unwrap_or_default()),
+            PartialRecord::new(e.attrs.clone().unwrap_or_default()),
             e.ancestors.clone(),
-            known_record(e.tags.clone().unwrap_or_default()),
+            PartialRecord::new(e.tags.clone().unwrap_or_default()),
             schema,
         )
         .err()
@@ -667,10 +1090,9 @@ pub fn test_partial_request_validation_equiv(
     lean_schema: LeanSchema,
     request: &UncheckedPartialRequest,
 ) {
-    // Lean receives each stated field as a known value and treats the rest as unknown.
-    let context = match request.context.clone() {
-        Some(fields) => PartialContext::from_partial_record(known_record(fields))
-            .expect("context built from a concrete context should evaluate"),
+    let context: PartialContext = match request.context.clone() {
+        Some(fields) => PartialContext::from_partial_record(PartialRecord::new(fields))
+            .expect("unchecked context values are concrete"),
         None => PartialContext::unknown(),
     };
     let rust_res = PartialRequest::new(
