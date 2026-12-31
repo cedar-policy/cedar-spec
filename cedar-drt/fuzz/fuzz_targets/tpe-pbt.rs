@@ -18,7 +18,9 @@
 use cedar_drt::logger::initialize_log;
 use cedar_drt_inner::{
     fuzz_target,
-    tpe::{TpeFuzzTargetInput, passes_policyset_validation, passes_request_validation},
+    tpe::{
+        TpeFuzzTargetInput, passes_policyset_validation, passes_request_validation, with_probes,
+    },
 };
 use cedar_policy::{Authorizer, Entities, PolicySet, Request, Schema, Validator};
 use log::debug;
@@ -49,7 +51,7 @@ fuzz_target!(|input: TpeFuzzTargetInput| {
     if let Ok(schema) = Schema::try_from(input.abac_input.schema) {
         debug!("Schema: {schemafile_string}");
         let validator = Validator::new(schema.clone());
-        let policyset = input.abac_input.policy.into_policy_set();
+        let policyset = with_probes(input.abac_input.policy.into_policy_set(), &input.probes);
         let passes_strict = passes_policyset_validation(&validator, &policyset);
         if passes_strict {
             let partial_entities = input.partial_entities;

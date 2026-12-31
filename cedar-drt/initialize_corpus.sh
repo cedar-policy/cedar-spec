@@ -78,6 +78,11 @@ initialize_corpus() {
       cp "$f" "$corpus_dir/$(uuidgen)-$(basename "$f")"
     done ;;
 
+  tpe-partial-json-bytes)
+    m='{"__extn": {"fn": "partial", "arg": "unknown"}}'
+    echo '[{"uid": {"type": "U", "id": "a"}, "attrs": {"r": {"a": 1, "b": [{"__entity": {"type": "U", "id": "b"}}]}, "ip": {"__extn": {"fn": "ip", "arg": "10.0.0.1"}}}, "parents": [{"type": "G", "id": "g"}], "tags": {"t": {"a": 2}}}]' > "$corpus_dir/entities.json"
+    echo "[{\"uid\": {\"type\": \"U\", \"id\": \"a\"}, \"attrs\": {\"r\": {\"a\": $m}, \"x\": $m}, \"tags\": {\"t\": $m}}]" > "$corpus_dir/markers.json" ;;
+
   *)
     echo "Nothing to do for fuzz target $1"
     return ;;

@@ -436,6 +436,18 @@ test = false
 doc = false
 
 [[bin]]
+name = "tpe-partial-json-bytes"
+path = "fuzz_targets/tpe-partial-json-bytes.rs"
+test = false
+doc = false
+
+[[bin]]
+name = "tpe-partial-json-roundtrip-pbt"
+path = "fuzz_targets/tpe-partial-json-roundtrip-pbt.rs"
+test = false
+doc = false
+
+[[bin]]
 name = "tpe-query-action-pbt"
 path = "fuzz_targets/tpe-query-action-pbt.rs"
 test = false

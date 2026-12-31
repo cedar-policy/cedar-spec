@@ -243,8 +243,8 @@ impl proto::PartialSchemaLinkRequest {
 
 pub mod tpe {
     use cedar_policy::{
-        Entities, EntityUid, PartialEntities, PartialEntityUid, PartialRequest, PolicySet, Request,
-        RestrictedExpression, Schema, proto::models as cedar_proto,
+        Entities, EntityUid, PartialAttribute, PartialEntities, PartialEntityUid, PartialRequest,
+        PolicySet, Request, Schema, proto::models as cedar_proto,
     };
     use cedar_policy_core::ast::Expr;
     use cedar_policy_core::tpe::value::{
@@ -516,9 +516,9 @@ pub mod tpe {
     #[derive(Debug, Clone)]
     pub struct UncheckedPartialEntity {
         pub uid: EntityUid,
-        pub attrs: Option<BTreeMap<SmolStr, RestrictedExpression>>,
+        pub attrs: Option<BTreeMap<SmolStr, PartialAttribute>>,
         pub ancestors: Option<HashSet<EntityUid>>,
-        pub tags: Option<BTreeMap<SmolStr, RestrictedExpression>>,
+        pub tags: Option<BTreeMap<SmolStr, PartialAttribute>>,
     }
 
     /// A partial request that has not been validated against any schema.
@@ -527,18 +527,39 @@ pub mod tpe {
         pub principal: PartialEntityUid,
         pub action: EntityUid,
         pub resource: PartialEntityUid,
-        pub context: Option<BTreeMap<SmolStr, RestrictedExpression>>,
+        pub context: Option<BTreeMap<SmolStr, PartialAttribute>>,
+    }
+
+    impl proto::AttrState {
+        /// Encode an attribute without evaluating or validating it
+        fn from_unchecked(attr: &PartialAttribute) -> Self {
+            use proto::attr_state::Kind;
+            let mut out = Self::default();
+            match attr {
+                PartialAttribute::Value(e) => {
+                    return Self::value(&Expr::from(e.as_ref().clone()));
+                }
+                PartialAttribute::Record(record) => {
+                    out.set_kind(Kind::PartialRecord);
+                    (out.field_names, out.fields) = record
+                        .attrs()
+                        .map(|(key, attr)| (key.to_string(), Self::from_unchecked(attr)))
+                        .unzip();
+                }
+                PartialAttribute::Present => out.set_kind(Kind::Present),
+                PartialAttribute::Absent => out.set_kind(Kind::Absent),
+                PartialAttribute::Unknown => out.set_kind(Kind::Unknown),
+            }
+            out
+        }
     }
 
     fn to_proto_exprs(
-        m: &Option<BTreeMap<SmolStr, RestrictedExpression>>,
+        m: &Option<BTreeMap<SmolStr, PartialAttribute>>,
     ) -> HashMap<String, proto::AttrState> {
         m.iter()
             .flatten()
-            .map(|(k, v)| {
-                let e = cedar_policy_core::ast::Expr::from(v.as_ref().clone());
-                (k.to_string(), proto::AttrState::value(&e))
-            })
+            .map(|(k, v)| (k.to_string(), proto::AttrState::from_unchecked(v)))
             .collect()
     }
 
