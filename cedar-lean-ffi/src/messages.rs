@@ -246,6 +246,10 @@ pub mod tpe {
         Entities, EntityUid, PartialEntities, PartialEntityUid, PartialRequest, PolicySet, Request,
         RestrictedExpression, Schema, proto::models as cedar_proto,
     };
+    use cedar_policy_core::ast::Expr;
+    use cedar_policy_core::tpe::value::{
+        AttrState as CoreAttrState, PartialRecord as CorePartialRecord,
+    };
     use smol_str::SmolStr;
     use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -420,59 +424,51 @@ pub mod tpe {
         }
     }
 
-    /// The values of `rec`, if it is fully known.
-    ///
-    /// The Lean model only represents records that are either fully known or fully unknown, so any
-    /// partially known record is sent as unknown.
-    fn known_values(
-        rec: &cedar_policy_core::tpe::value::PartialRecord,
-    ) -> Option<BTreeMap<SmolStr, cedar_policy_core::ast::Value>> {
-        use cedar_policy_core::tpe::value::AttrState;
-        if !rec.is_closed() {
-            return None;
-        }
-        let mut values = BTreeMap::new();
-        for (k, state) in rec.attrs() {
-            match state {
-                AttrState::Value(v) => {
-                    values.insert(k.clone(), v.clone());
-                }
-                AttrState::PartialRecord(r) => {
-                    values.insert(
-                        k.clone(),
-                        cedar_policy_core::ast::Value::record(known_values(r)?, None),
-                    );
-                }
-                AttrState::Absent => {}
-                AttrState::Present | AttrState::Unknown => return None,
+    impl proto::AttrState {
+        fn value(expr: &Expr) -> Self {
+            Self {
+                value: Some(cedar_proto::Expr::from(expr)),
+                ..Default::default()
             }
         }
-        Some(values)
+
+        fn from_inner(state: &CoreAttrState) -> Self {
+            use proto::attr_state::Kind;
+            let mut out = Self::default();
+            match state {
+                CoreAttrState::Value(value) => return Self::value(&Expr::from(value.clone())),
+                CoreAttrState::PartialRecord(record) => {
+                    out.set_kind(Kind::PartialRecord);
+                    (out.field_names, out.fields) = record
+                        .attrs()
+                        .map(|(key, state)| (key.to_string(), Self::from_inner(state)))
+                        .unzip();
+                    out.closed = record.is_closed();
+                }
+                CoreAttrState::Present => out.set_kind(Kind::Present),
+                CoreAttrState::Absent => out.set_kind(Kind::Absent),
+                CoreAttrState::Unknown => out.set_kind(Kind::Unknown),
+            }
+            out
+        }
+    }
+
+    fn partial_record_to_proto(record: &CorePartialRecord) -> HashMap<String, proto::AttrState> {
+        record
+            .attrs()
+            .map(|(key, state)| (key.to_string(), proto::AttrState::from_inner(state)))
+            .collect()
     }
 
     impl proto::PartialRequest {
         fn from_inner(req: &cedar_policy_core::tpe::request::PartialRequest) -> Self {
-            use cedar_policy_core::ast::Expr;
-            let (context, has_context) = match known_values(req.context()) {
-                Some(ctx) => (
-                    ctx.iter()
-                        .map(|(k, v)| {
-                            (
-                                k.to_string(),
-                                cedar_policy::proto::models::Expr::from(&Expr::from(v.clone())),
-                            )
-                        })
-                        .collect(),
-                    true,
-                ),
-                None => (Default::default(), false),
-            };
+            let context = req.context();
             Self {
                 principal: Some(proto::PartialEntityUid::from_inner(req.principal())),
                 action: Some(cedar_policy::proto::models::EntityUid::from(req.action())),
                 resource: Some(proto::PartialEntityUid::from_inner(req.resource())),
-                context,
-                has_context,
+                context: partial_record_to_proto(context),
+                context_closed: context.is_closed(),
             }
         }
     }
@@ -490,21 +486,7 @@ pub mod tpe {
 
     impl proto::PartialEntity {
         fn from_inner(entity: &cedar_policy_core::tpe::entities::PartialEntity) -> Self {
-            use cedar_policy_core::ast::Expr;
-            let (attrs, has_attrs) = match known_values(entity.attrs()) {
-                Some(a) => (
-                    a.iter()
-                        .map(|(k, v)| {
-                            (
-                                k.to_string(),
-                                cedar_policy::proto::models::Expr::from(&Expr::from(v.clone())),
-                            )
-                        })
-                        .collect(),
-                    true,
-                ),
-                None => (Default::default(), false),
-            };
+            let attrs = entity.attrs();
             let (ancestors, has_ancestors) = match entity.ancestors() {
                 Some(a) => (
                     a.iter()
@@ -514,28 +496,15 @@ pub mod tpe {
                 ),
                 None => (Default::default(), false),
             };
-            let (tags, has_tags) = match known_values(entity.tags()) {
-                Some(t) => (
-                    t.iter()
-                        .map(|(k, v)| {
-                            (
-                                k.to_string(),
-                                cedar_policy::proto::models::Expr::from(&Expr::from(v.clone())),
-                            )
-                        })
-                        .collect(),
-                    true,
-                ),
-                None => (Default::default(), false),
-            };
+            let tags = entity.tags();
             Self {
                 uid: Some(cedar_policy::proto::models::EntityUid::from(entity.uid())),
-                attrs,
+                attrs: partial_record_to_proto(attrs),
                 ancestors,
-                tags,
-                has_attrs,
+                tags: partial_record_to_proto(tags),
                 has_ancestors,
-                has_tags,
+                attrs_closed: attrs.is_closed(),
+                tags_closed: tags.is_closed(),
             }
         }
     }
@@ -563,12 +532,12 @@ pub mod tpe {
 
     fn to_proto_exprs(
         m: &Option<BTreeMap<SmolStr, RestrictedExpression>>,
-    ) -> HashMap<String, cedar_proto::Expr> {
+    ) -> HashMap<String, proto::AttrState> {
         m.iter()
             .flatten()
             .map(|(k, v)| {
                 let e = cedar_policy_core::ast::Expr::from(v.as_ref().clone());
-                (k.to_string(), cedar_proto::Expr::from(&e))
+                (k.to_string(), proto::AttrState::value(&e))
             })
             .collect()
     }
@@ -577,7 +546,6 @@ pub mod tpe {
         fn from_unchecked(entity: &UncheckedPartialEntity) -> Self {
             Self {
                 uid: Some(cedar_proto::EntityUid::from(entity.uid.as_ref())),
-                has_attrs: entity.attrs.is_some(),
                 attrs: to_proto_exprs(&entity.attrs),
                 has_ancestors: entity.ancestors.is_some(),
                 ancestors: entity
@@ -586,8 +554,10 @@ pub mod tpe {
                     .flatten()
                     .map(|uid| cedar_proto::EntityUid::from(uid.as_ref()))
                     .collect(),
-                has_tags: entity.tags.is_some(),
                 tags: to_proto_exprs(&entity.tags),
+                // Unchecked records are built from user input, so they are open.
+                attrs_closed: false,
+                tags_closed: false,
             }
         }
     }
@@ -598,8 +568,8 @@ pub mod tpe {
                 principal: Some(proto::PartialEntityUid::from_inner(req.principal.as_ref())),
                 action: Some(cedar_proto::EntityUid::from(req.action.as_ref())),
                 resource: Some(proto::PartialEntityUid::from_inner(req.resource.as_ref())),
-                has_context: req.context.is_some(),
                 context: to_proto_exprs(&req.context),
+                context_closed: false,
             }
         }
     }

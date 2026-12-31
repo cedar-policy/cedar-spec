@@ -26,6 +26,7 @@ import Cedar.Thm.WellTyped
 import Cedar.Thm.Data.Control
 
 import Cedar.Thm.TPE.Soundness.Basic
+import Cedar.Thm.TPE.State
 
 namespace Cedar.Thm
 
@@ -131,11 +132,26 @@ theorem tpe_inₑ_agrees
     simp [Spec.inₑ]
   case isFalse hneq =>
     simp only [beq_eq_false_iff_ne.mpr hneq, Bool.false_or, Spec.inₑ,
-      Option.map_eq_some_iff, PartialEntities.ancestors, PartialEntities.get,
+      Option.map_eq_some_iff, PartialEntities.ancestors,
       Option.bind_eq_some_iff, Entities.ancestorsOrEmpty] at hdec ⊢
     obtain ⟨anc, ⟨e₂, hfind, hanc⟩, hcontains⟩ := hdec
     obtain ⟨e₁, hfind_es, _, hpv, _⟩ := href uid₁ e₂ hfind
     cases hpv <;> simp_all
+
+/-- Whenever `TPE.hasTag` decides `hasTag`, concrete evaluation agrees. -/
+theorem tpe_hasTag_agrees
+{es : Entities} {pes : PartialEntities} {uid : EntityUID} {tag : Tag} {b : Bool}
+(hwf : InstanceOfWellFormedEnvironment req es env)
+(href : EntitiesRefine es pes)
+(hdec : TPE.hasTag env uid tag pes = .some b) :
+  (es.tagsOrEmpty uid).contains tag = b
+:= by
+  have hc := entity_tag_consistent (uid := uid) (tag := tag) hwf href
+  simp only [TPE.hasTag] at hdec
+  simp only [Map.contains]
+  generalize entityTag env pes uid tag = st at hc hdec
+  generalize (es.tagsOrEmpty uid).find? tag = o at hc ⊢
+  cases hc <;> simp_all [AttrState.decideExists?, AttrState.exists?]
 
 /--
 If `tryDecideResidual₂` decides a binary operation from the operands' types,
@@ -341,41 +357,18 @@ theorem partial_evaluate_is_sound_binary_app
         rcases heq with ⟨_, heq₁, heq₂⟩
         simp at heq₂
         subst heq₂
-        simp [TPE.hasTag] at heq₁
-        rcases heq₁ with ⟨_, heq₁, heq₂⟩
-        simp [PartialEntities.tags, PartialEntities.get] at heq₁
-        rw [Option.bind_eq_some_iff] at heq₁
-        rcases heq₁ with ⟨data, heq₃, heq₄⟩
-        subst heq₂
-        simp [RequestAndEntitiesRefine, EntitiesRefine] at h₄
-        rcases h₄ with ⟨_, h₄⟩
-        specialize h₄ uid data heq₃
-        rcases h₄ with ⟨_, h₄₁, _, _, h₄₂⟩
-        simp only [heq₄, PartialIsValid.some_inv] at h₄₂
-        subst h₄₂
-        simp only [Spec.hasTag, Entities.tagsOrEmpty, h₄₁, Residual.evaluate]
+        simp only [Spec.hasTag, tpe_hasTag_agrees h₂ h₄.right heq₁, Residual.evaluate]
       case _ =>
         rw [asValue_some] at heq₁ heq₂
         rw [heq₁.choose_spec, heq₂.choose_spec]
         simp only [Residual.evaluate, Spec.apply₂, Except.bind_ok]
     case _ uid _ =>
-      simp [TPE.getTag, someOrError]
-      split
-      case _ heq =>
-        simp [PartialEntities.tags, PartialEntities.get] at heq
-        rw [Option.bind_eq_some_iff] at heq
-        rcases heq with ⟨data, heq₂, heq₃⟩
-        simp [RequestAndEntitiesRefine, EntitiesRefine] at h₄
-        rcases h₄ with ⟨_, h₄⟩
-        specialize h₄ uid data heq₂
-        rcases h₄ with ⟨_, h₄₁, _, _, h₄₂⟩
-        simp only [heq₃, PartialIsValid.some_inv] at h₄₂
-        subst h₄₂
-        simp only [Spec.getTag, Entities.tags, Data.Map.findOrErr, h₄₁]
-        split <;>
-        (rename_i heq₁; simp [heq₁, Residual.evaluate, Except.toOption])
-      case _ =>
-        simp only [Residual.evaluate, Spec.apply₂, Except.bind_ok]
+      simp only [TPE.getTag]
+      rw [stateToResidual_sound (ty := ty) h₂ ?_ (get_tag_self_well_typed
+        (partial_eval_preserves_well_typed h₂ h₄ hwt₁) heq₁ hwt₁ howt) rfl]
+      · simp only [Residual.evaluate, Spec.apply₂, Except.bind_ok]
+      · simp only [Residual.evaluate, Spec.apply₂, Except.bind_ok, getTag_toOption]
+        exact entity_tag_consistent h₂ h₄.2
     case _ => simp [Except.toOption]
   case _ =>
     simp [Residual.evaluate, apply₂.self]

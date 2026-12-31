@@ -22,6 +22,7 @@ import Cedar.Thm.Data.List
 import Cedar.Thm.Data.Map
 
 import Cedar.Thm.TPE.WellTyped.Basic
+import Cedar.Thm.TPE.State
 
 namespace Cedar.Thm
 
@@ -87,15 +88,5 @@ theorem partial_eval_well_typed_var {env : TypeEnv} {v : Var} {ty : CedarType} {
     simp only
     unfold RequestRefines at h_rref
     rcases h_rref with ⟨h_pv, ⟨h_av, h_rv, ⟨ h_cv, _, _ ⟩⟩⟩
-    cases h : preq.context
-    . simp only [Option.map_none, varₚ.varₒ, someOrSelf]
-      exact h_wt
-    . simp only [Option.map_some, varₚ.varₒ, someOrSelf]
-      simp only [h, PartialIsValid.some_inv] at h_cv
-      subst h_cv
-      apply Residual.WellTyped.val
-      cases h_wt with | var h₄ =>
-      cases h₄ with | context =>
-
-      rcases h_wf with ⟨_, ⟨_, _, _, h_context⟩, _⟩
-      exact type_lifting_preserves_instance_of_type h_context
+    exact stateToResidual_well_typed h_wf
+      (by simpa only [Residual.evaluate, Except.toOption] using h_cv) h_wt rfl
