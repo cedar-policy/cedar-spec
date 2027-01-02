@@ -18,3 +18,6 @@ import Cedar.SymCC
 import Cedar.SymCCOpt
 import Cedar.Thm.SymbolicCompilation
 import Cedar.Thm.Verification
+import Cedar.SymCC.ResidualCompiler
+import Cedar.Thm.SymCC.ResidualCompilerTyped
+import Cedar.Thm.SymCC.ResidualCompiler
