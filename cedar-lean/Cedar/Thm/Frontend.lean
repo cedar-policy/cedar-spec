@@ -24,6 +24,7 @@ public import Cedar.Thm.Frontend.Translation.AuxSound
 public import Cedar.Thm.Frontend.Translation.ExprTranslation
 public import Cedar.Thm.Frontend.Translation.PolicyToExpr
 public import Cedar.Thm.Frontend.Translation.Completeness
+public import Cedar.Thm.Frontend.Translation.Exactness
 public import Cedar.Thm.Frontend.StringParsing
 public import Cedar.Thm.Frontend.CstSlice
 public import Cedar.Thm.Frontend.Authorizer
@@ -202,6 +203,17 @@ theorem translation_is_strongly_complete (cps : Cst.Policies) (req : Request) (e
   unfold Cst.Policies.collectErrors at h
   unfold Cst.Policies.toPolicies?
   exact collectPolicies_complete cps.ps req es h
+
+theorem translation_errors_are_exact (cps : Cst.Policies) (req : Request) (es : Entities) :
+    cps.toPolicies?.isSome → noCstError (cps.collectErrors req es) := by
+  exact policies_collect_exact cps req es
+
+theorem translation_is_exact (cps : Cst.Policies) (req : Request) (es : Entities) :
+    cps.toPolicies?.isSome ↔ noCstError (cps.collectErrors req es) := by
+  constructor
+  · exact translation_errors_are_exact cps req es
+  · intro h
+    exact Option.isSome_iff_exists.mpr (translation_is_strongly_complete cps req es h)
 
 /-- Translating a sound CST policy slice yields a sound AST policy slice. -/
 theorem cst_sound_slice_translates
